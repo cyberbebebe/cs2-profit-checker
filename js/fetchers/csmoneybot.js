@@ -1,25 +1,5 @@
-import { BaseFetcher, Transaction } from "./base.js";
-
-// Helper for extracting Doppler Phases from item name
-function extractPhase(name) {
-  if (!name.includes("Doppler")) return { name, phase: "" };
-
-  let phase = "";
-  if (name.includes("Phase 1")) phase = "Phase 1";
-  else if (name.includes("Phase 2")) phase = "Phase 2";
-  else if (name.includes("Phase 3")) phase = "Phase 3";
-  else if (name.includes("Phase 4")) phase = "Phase 4";
-  else if (name.includes("Ruby")) phase = "Ruby";
-  else if (name.includes("Sapphire")) phase = "Sapphire";
-  else if (name.includes("Black Pearl")) phase = "Black Pearl";
-  else if (name.includes("Emerald")) phase = "Emerald";
-
-  if (phase) {
-    const cleanName = name.replace(phase, "").replace(/\s+/g, " ").trim();
-    return { name: cleanName, phase };
-  }
-  return { name, phase: "" };
-}
+import { BaseFetcher, Transaction, extractDopplerPhase } from "./base.js";
+import { csmoneyGet, csmoneyRequest, RateLimitError } from "./csmoney_queue.js";
 
 export class CSMoneyBotFetcher extends BaseFetcher {
   constructor() {
@@ -33,9 +13,12 @@ export class CSMoneyBotFetcher extends BaseFetcher {
 
   async checkSession() {
     try {
-      const resp = await fetch("https://cs.money/get_user_data", {
-        method: "POST",
-      });
+      // Queued like every other cs.money call (see csmoney_queue.js).
+      const resp = await csmoneyRequest(
+        "https://cs.money/get_user_data",
+        { method: "POST", credentials: "same-origin" }, // as before
+        this.name,
+      );
       return resp.status === 200;
     } catch (e) {
       return false;
@@ -51,12 +34,15 @@ export class CSMoneyBotFetcher extends BaseFetcher {
 
       // Look for the userInfo block and extract the balance
       const balanceMatch = text.match(/"userInfo"[\s\S]*?"tradeBalance"\s*:\s*([\d.]+)/);
-      const balance = balanceMatch ? parseFloat(balanceMatch[1]) : 0;
+      if (!balanceMatch) {
+        return { amount: 0, currency: "USD", error: "Balance not found on cs.money page" };
+      }
+      const balance = parseFloat(balanceMatch[1]);
 
       return { amount: balance, currency: "USD" };
     } catch (e) {
       console.error("[CSMoneyBot] Balance error:", e);
-      return { amount: 0, currency: "USD" };
+      return { amount: 0, currency: "USD", error: e.message };
     }
   }
 
@@ -70,7 +56,8 @@ export class CSMoneyBotFetcher extends BaseFetcher {
       if (cursor) url += `&cursor=${encodeURIComponent(cursor)}`;
 
       try {
-        const data = await this.fetchWithAuth(url);
+        // Shares the one-at-a-time cs.money queue with CSMoney (P2P).
+        const data = await csmoneyGet(url, this.name);
 
         if (!data || !Array.isArray(data.items)) {
           console.warn("[CSMoneyBot] Unexpected response structure:", data);
@@ -92,6 +79,7 @@ export class CSMoneyBotFetcher extends BaseFetcher {
         await this.sleep(1500);
       } catch (e) {
         console.error(`[CSMoneyBot] Error fetching:`, e);
+        if (e instanceof RateLimitError) throw e;
         break;
       }
     }
@@ -150,7 +138,7 @@ export class CSMoneyBotFetcher extends BaseFetcher {
   }
 
   createTransactionItem(item, type, rawId, createdDate) {
-    const { name: cleanName, phase } = extractPhase(item.name || "");
+    const { name: cleanName, phase } = extractDopplerPhase(item.name || "");
 
     const floatVal = item.float_value !== undefined ? parseFloat(item.float_value) : 0;
     const price = parseFloat(item.price || 0);

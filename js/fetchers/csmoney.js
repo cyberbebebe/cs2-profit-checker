@@ -1,34 +1,20 @@
-import { BaseFetcher, Transaction } from "./base.js";
-
-// Helper for extracting Doppler Phases from item name
-function extractPhase(name) {
-  if (!name.includes("Doppler")) return { name, phase: "" };
-
-  let phase = "";
-  if (name.includes("Phase 1")) phase = "Phase 1";
-  else if (name.includes("Phase 2")) phase = "Phase 2";
-  else if (name.includes("Phase 3")) phase = "Phase 3";
-  else if (name.includes("Phase 4")) phase = "Phase 4";
-  else if (name.includes("Ruby")) phase = "Ruby";
-  else if (name.includes("Sapphire")) phase = "Sapphire";
-  else if (name.includes("Black Pearl")) phase = "Black Pearl";
-  else if (name.includes("Emerald")) phase = "Emerald";
-
-  if (phase) {
-    const cleanName = name.replace(phase, "").replace(/\s+/g, " ").trim();
-    return { name: cleanName, phase };
-  }
-  return { name, phase: "" };
-}
+import { BaseFetcher, Transaction, extractDopplerPhase } from "./base.js";
+import { csmoneyGet, RateLimitError } from "./csmoney_queue.js";
 
 export class CSMoneyFetcher extends BaseFetcher {
   constructor() {
     super("CSMoney");
+    this._historyPromise = null;
+  }
+
+  resetCache() {
+    this._historyPromise = null;
   }
 
   async checkSession() {
     try {
-      await this.fetchWithAuth("https://cs.money/1.0/market/user-store");
+      // Queued like every other cs.money call (see csmoney_queue.js).
+      await csmoneyGet("https://cs.money/1.0/market/user-store", this.name);
       return true;
     } catch (e) {
       return false;
@@ -54,31 +40,57 @@ export class CSMoneyFetcher extends BaseFetcher {
       const cashoutMatch = text.match(/"cashoutLimit":\s*"?([\d.]+)"?/);
       const cashoutLimit = cashoutMatch ? parseFloat(cashoutMatch[1]) : 0;
 
+      // None of the fields on the page: logged out or the page changed.
+      if (!depositMatch && !isMatch && !p2pMatch && !cashoutMatch) {
+        return { amount: 0, currency: "USD", error: "Balance not found on cs.money page" };
+      }
+
       const total = depositLimit + isLimit + p2pLimit + cashoutLimit;
 
       return { amount: total, currency: "USD" };
     } catch (e) {
       console.error("[CSMoney] Balance error:", e);
-      return { amount: 0, currency: "USD" };
+      return { amount: 0, currency: "USD", error: e.message };
     }
   }
 
+  // cs.money rate-limits bursts (429), so the six history lists are fetched
+  // one after another, in this order:
+  //   1. InstantSell: trade-protected, then completed
+  //   2. trade-protected sales, then buys
+  //   3. completed sales, then buys
+  // Every request also goes through csmoney_queue.js: one at a time across
+  // CSMoney and CSMoney Bot, spaced out, and a 429 pauses all of them.
+  async fetchAllHistory() {
+    const protectedInstantSales = await this.fetchHistory("trade_protected", "instant_sell");
+    const instantSold = await this.fetchHistory("sold", "instant_sell");
+    const protectedSales = await this.fetchHistory("trade_protected", "sell");
+    const protectedBuys = await this.fetchHistory("trade_protected", "buy");
+    const sold = await this.fetchHistory("sold", "sell");
+    const bought = await this.fetchHistory("accepted", "buy");
+    return {
+      sales: [...sold, ...protectedSales, ...protectedInstantSales, ...instantSold],
+      buys: [...bought, ...protectedBuys],
+    };
+  }
+
+  // getSales and getBuys run at the same time: share one staged fetch.
+  getHistory() {
+    if (!this._historyPromise) {
+      this._historyPromise = this.fetchAllHistory().catch((e) => {
+        this._historyPromise = null;
+        throw e;
+      });
+    }
+    return this._historyPromise;
+  }
+
   async getSales() {
-    const [sold, protectedSales, protectedInstantSales, instantSold] = await Promise.all([
-      this.fetchHistory("sold", "sell"),
-      this.fetchHistory("trade_protected", "sell"),
-      this.fetchHistory("trade_protected", "instant_sell"),
-      this.fetchHistory("sold", "instant_sell")
-    ]);
-    return [...sold, ...protectedSales, ...protectedInstantSales, ...instantSold];
+    return (await this.getHistory()).sales;
   }
 
   async getBuys() {
-    const [buy, protectedBuys] = await Promise.all([
-      this.fetchHistory("accepted", "buy"),
-      this.fetchHistory("trade_protected", "buy")
-    ]);
-    return [...buy, ...protectedBuys];
+    return (await this.getHistory()).buys;
   }
 
   async fetchHistory(status, type) {
@@ -91,7 +103,7 @@ export class CSMoneyFetcher extends BaseFetcher {
       const url = `https://cs.money/2.0/market/history?limit=100&noCache=true${offsetParam}&status=${status}${typeParam}`;
 
       try {
-        const data = await this.fetchWithAuth(url);
+        const data = await csmoneyGet(url, this.name);
 
         if (!Array.isArray(data)) {
           if (data.error) throw new Error(data.error);
@@ -120,6 +132,9 @@ export class CSMoneyFetcher extends BaseFetcher {
         await this.sleep(1500);
       } catch (e) {
         console.error(`[CSMoney] Error fetching ${status}/${type}:`, e);
+        // Still rate-limited after every retry: this list is incomplete, so
+        // fail the sync (the cached rows are kept and the next sync retries).
+        if (e instanceof RateLimitError) throw e;
         break;
       }
     }
@@ -156,7 +171,7 @@ export class CSMoneyFetcher extends BaseFetcher {
       }
 
       const floatVal = parseFloat(asset.float || 0);
-      const { name: cleanName, phase } = extractPhase(asset.names.full);
+      const { name: cleanName, phase } = extractDopplerPhase(asset.names.full);
 
       // Price on wallet (income)
       const price = raw.details.onWallet;
@@ -185,7 +200,7 @@ export class CSMoneyFetcher extends BaseFetcher {
 
       for (const skin of offerSkins) {
         const asset = skin.asset;
-        const { name: cleanName, phase } = extractPhase(asset.names.full);
+        const { name: cleanName, phase } = extractDopplerPhase(asset.names.full);
 
         let finalPattern = -1;
         if (asset.pattern !== undefined && asset.pattern !== null) {

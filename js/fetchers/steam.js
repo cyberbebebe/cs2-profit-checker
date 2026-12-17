@@ -3,6 +3,7 @@ import { BaseFetcher } from "./base.js";
 export class SteamFetcher extends BaseFetcher {
   constructor() {
     super("Steam");
+    this.supportsBalance = false; // no wallet balance fetched for this source
     this.steamID = null;
   }
 
@@ -38,9 +39,6 @@ export class SteamFetcher extends BaseFetcher {
   }
 
   // Steam != Real
-  async getBalance() {
-    return { amount: 0, currency: "USD" };
-  }
 
   async getInventory() {
     try {
@@ -74,14 +72,32 @@ export class SteamFetcher extends BaseFetcher {
     }
   }
 
+  // One inventory context, all pages: Steam returns at most 2000 items per
+  // request and sets `more_items` + `last_assetid` when there are more.
   async _fetchContext(contextId) {
-    const url = `https://steamcommunity.com/inventory/${this.steamID}/730/${contextId}?l=english&count=2000&preserve_bbcode=1&raw_asset_properties=1&norender=1`;
+    const all = [];
+    let start = "";
+    for (let page = 0; page < 50; page++) {
+      const items = await this._fetchContextPage(contextId, start);
+      if (!items) break;
+      all.push(...items.result);
+      if (!items.more || !items.last || items.last === start) break;
+      start = items.last;
+      await new Promise((r) => setTimeout(r, 1000)); // Steam rate-limits this
+    }
+    return all;
+  }
+
+  async _fetchContextPage(contextId, startAssetId) {
+    const url =
+      `https://steamcommunity.com/inventory/${this.steamID}/730/${contextId}?l=english&count=2000&preserve_bbcode=1&raw_asset_properties=1&norender=1` +
+      (startAssetId ? `&start_assetid=${startAssetId}` : "");
 
     try {
       const resp = await fetch(url);
       const data = await resp.json();
 
-      if (!data || !data.assets) return [];
+      if (!data || !data.assets) return null;
 
       const descMap = {};
       if (data.descriptions) {
@@ -130,10 +146,10 @@ export class SteamFetcher extends BaseFetcher {
         });
       }
 
-      return result;
+      return { result, more: !!data.more_items, last: data.last_assetid ? String(data.last_assetid) : "" };
     } catch (e) {
       console.warn(`[Steam] Error fetching context ${contextId}:`, e);
-      return [];
+      return null;
     }
   }
 }

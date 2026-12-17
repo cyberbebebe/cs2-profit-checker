@@ -3,6 +3,7 @@ import { BaseFetcher, Transaction } from "./base.js";
 export class SkinSwapFetcher extends BaseFetcher {
   constructor() {
     super("SkinSwap");
+    this.supportsBalance = false; // no wallet balance fetched for this source
     this._historyPromise = null;
   }
 
@@ -13,16 +14,14 @@ export class SkinSwapFetcher extends BaseFetcher {
   async checkSession() {
     try {
       const data = await this.fetchWithAuth(
-        "https://api.skinswap.com/api/user/transactions?limit=30&offset=0&types=youpin_buy&types=china"
+        "https://api.skinswap.com/api/user/stripe-payouts/status"
       );
-      if (data && data.message === "Unauthorized") return false;
-      return true;
+      // Logged in:  200 {"success":true,"data":{...}}
+      // Logged out: 401 {"message":"Unauthorized"} (fetchWithAuth throws)
+      return !!data && data.success === true;
     } catch (e) {
       return false;
     }
-  }
-  async getBalance() {
-    return { amount: 0, currency: "USD" };
   }
   async fetchHistory() {
     let allTx = [];
@@ -30,7 +29,7 @@ export class SkinSwapFetcher extends BaseFetcher {
     let offset = 0;
 
     while (true) {
-      const url = `https://api.skinswap.com/api/user/transactions?limit=${limit}&offset=${offset}&types=youpin_buy&types=china`;
+      const url = `https://api.skinswap.com/api/user/transactions?limit=${limit}&offset=${offset}&types=youpin_buy&types=market`;
       let data;
       try {
         const resp = await this.fetchWithAuth(url, {

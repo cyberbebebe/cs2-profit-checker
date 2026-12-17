@@ -1,4 +1,5 @@
 import { DMarketFetcher } from "./fetchers/dmarket.js";
+import { DMarketP2PFetcher } from "./fetchers/dmarket_p2p.js";
 import { CSFloatFetcher } from "./fetchers/csfloat.js";
 import { BuffMarketFetcher } from "./fetchers/buffmarket.js";
 import { CSMoneyFetcher } from "./fetchers/csmoney.js";
@@ -28,6 +29,7 @@ const state = {
   dataFetched: false,
   fetchers: [
     new DMarketFetcher(),
+    new DMarketP2PFetcher(),
     new CSFloatFetcher(),
     new BuffMarketFetcher(),
     new CSMoneyFetcher(),

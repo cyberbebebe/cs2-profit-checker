@@ -7,6 +7,30 @@ function toValidDate(value, fallback) {
   return isNaN(d.getTime()) ? fallback : d;
 }
 
+// Split a Doppler / Gamma Doppler phase off an item name:
+// "★ Karambit | Doppler Phase 2 (Factory New)" ->
+// { name: "★ Karambit | Doppler (Factory New)", phase: "Phase 2" }.
+// Names without a Doppler phase come back unchanged with phase "".
+export function extractDopplerPhase(name) {
+  if (!name || !name.includes("Doppler")) return { name: name || "", phase: "" };
+
+  let phase = "";
+  if (name.includes("Phase 1")) phase = "Phase 1";
+  else if (name.includes("Phase 2")) phase = "Phase 2";
+  else if (name.includes("Phase 3")) phase = "Phase 3";
+  else if (name.includes("Phase 4")) phase = "Phase 4";
+  else if (name.includes("Ruby")) phase = "Ruby";
+  else if (name.includes("Sapphire")) phase = "Sapphire";
+  else if (name.includes("Black Pearl")) phase = "Black Pearl";
+  else if (name.includes("Emerald")) phase = "Emerald";
+
+  if (phase) {
+    const cleanName = name.replace(phase, "").replace(/\s+/g, " ").trim();
+    return { name: cleanName, phase };
+  }
+  return { name, phase: "" };
+}
+
 export class Transaction {
   constructor(data) {
     this.source = data.source; // "DMarket", "CSFloat"...
@@ -46,6 +70,17 @@ export class BaseFetcher {
     // early-stopping on the cutoff is safe. A differently-ordered API must set
     // this to false so the orchestrator always fetches it in full.
     this.supportsIncremental = true;
+
+    // Whether getBalance() reports a real wallet balance. Sources without one
+    // set this to false: the Total wallet check then skips them and leaves
+    // them out of its per-marketplace breakdown.
+    this.supportsBalance = true;
+
+    // True when getSales/getBuys throw on any failed request instead of
+    // returning what they have. Then an empty incremental result really means
+    // "nothing in the window", and cached rows inside the window (for example
+    // a deal that was reversed) are dropped instead of kept.
+    this.trustEmptyResult = false;
   }
 
   // Must return true if 200 OK
@@ -106,7 +141,10 @@ export class BaseFetcher {
     return new Promise((r) => setTimeout(r, ms));
   }
 
+  // Returns { amount, currency }. On failure, return { amount: 0, currency,
+  // error: "reason" } (or throw) so the Total wallet breakdown can show
+  // "$0 (Fetching Error)" instead of a real-looking $0.
   async getBalance() {
-    return 0;
+    return { amount: 0, currency: "USD" };
   }
 }

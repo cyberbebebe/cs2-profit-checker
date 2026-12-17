@@ -81,3 +81,34 @@ export function downloadJSON(obj, filename) {
   a.click();
   a.remove();
 }
+
+// Per-source notices under the sync progress bar, e.g. "Avan needs a manual
+// browser check". A fetcher sets `sessionHint = { text, url }` when its session
+// check fails for a reason the user has to fix by hand; call this after every
+// checkSession() so stale notices disappear once the source works again.
+export function showSourceHint(fetcher) {
+  const box = document.getElementById("source-notices");
+  if (!box) return;
+  const id = `notice-${fetcher.name.toLowerCase().replace(/\s+/g, "")}`;
+  let el = document.getElementById(id);
+  const hint = fetcher.sessionHint;
+  if (!hint) {
+    el?.remove();
+    return;
+  }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = id;
+    el.className = "source-notice";
+    box.appendChild(el);
+  }
+  el.textContent = hint.text + " ";
+  if (hint.url) {
+    const a = document.createElement("a");
+    a.href = hint.url;
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.textContent = "Open site ↗";
+    el.appendChild(a);
+  }
+}

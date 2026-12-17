@@ -5,17 +5,14 @@ export class Buff163Fetcher extends BaseFetcher {
     super("Buff163");
   }
 
+  // Buff163 answers 200 even when logged out, so the status code says nothing.
+  // Same check as BuffMarket: logged in only when data.state === 2.
   async checkSession() {
     try {
-      const url =
-        "https://buff.163.com/api/activity/coupon/my/?coupon_type=withdraw&state=unuse&page_size=15";
-
-      const resp = await fetch(url, { credentials: "include" });
-
-      if (!resp.redirected) {
-        return true;
-      }
-      return false;
+      const data = await this.fetchWithAuth(
+        "https://buff.163.com/account/api/login/status",
+      );
+      return data?.data?.state === 2;
     } catch (e) {
       return false;
     }
@@ -27,7 +24,7 @@ export class Buff163Fetcher extends BaseFetcher {
         "https://buff.163.com/api/asset/get_brief_asset/?with_pending_divide_amount=1";
       const data = await this.fetchWithAuth(url);
 
-      if (!data) return { amount: 0, currency: "USD" };
+      if (!data?.data) return { amount: 0, currency: "USD", error: "Empty response" };
       let total = 0;
 
       const cny = parseFloat(data.data.cash_amount || 0);
@@ -39,7 +36,7 @@ export class Buff163Fetcher extends BaseFetcher {
       return { amount: total, currency: "CNY" };
     } catch (e) {
       console.error("[Buff163] Balance error:", e);
-      return { amount: 0, currency: "USD" };
+      return { amount: 0, currency: "USD", error: e.message };
     }
   }
 

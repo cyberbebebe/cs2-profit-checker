@@ -25,7 +25,7 @@ export class BuffMarketFetcher extends BaseFetcher {
         "https://api.buff.market/api/asset/get_brief_asset/?with_pending_divide_amount=1";
       const data = await this.fetchWithAuth(url);
 
-      if (!data) return { amount: 0, currency: "USD" };
+      if (!data?.data) return { amount: 0, currency: "USD", error: "Empty response" };
 
       const usd = parseFloat(data.data.cash_amount || 0);
       const frozen = parseFloat(data.data.frozen_amount || 0);
@@ -34,7 +34,7 @@ export class BuffMarketFetcher extends BaseFetcher {
       return { amount: usd + frozen + pending, currency: "USD" };
     } catch (e) {
       console.error("[BuffMarket] Balance error:", e);
-      return { amount: 0, currency: "USD" };
+      return { amount: 0, currency: "USD", error: e.message };
     }
   }
 

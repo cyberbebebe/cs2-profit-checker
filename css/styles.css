@@ -5,6 +5,9 @@
   --glass-hover: rgba(255, 255, 255, 0.1);
   --accent-primary: #6366f1;
   --accent-hover: #4f46e5;
+  /* Sync New Data and Export: a true blue, not the indigo accent */
+  --btn-blue: #3d6bc4;
+  --btn-blue-hover: #345ca9;
   --accent-glow: rgba(99, 102, 241, 0.4);
   --accent-emerald: #10b981;
   --accent-emerald-glow: rgba(16, 185, 129, 0.2);
@@ -15,14 +18,16 @@
   --font-size-base: 14px;
 }
 
+html, body { height: 100%; }
 body {
-  margin: 0; padding: 20px;
+  margin: 0; padding: 0;
   background-color: var(--bg-dark);
   color: var(--text-main);
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
-  min-height: 100vh;
   position: relative;
-  overflow-x: hidden;
+  /* The layout fills the viewport exactly, so the page itself never scrolls:
+     the only scrollbar is the table's, which sits on the window's right edge. */
+  overflow: hidden;
   font-size: var(--font-size-base);
 }
 
@@ -35,11 +40,11 @@ body {
 /* Layout Structure */
 .app-layout {
   display: flex;
-  gap: 20px;
-  max-width: 1800px;
-  width: 98%;
-  margin: 0 auto;
-  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  height: 100vh;
+  margin: 0;
+  align-items: stretch;
 }
 
 .sidebar {
@@ -48,10 +53,13 @@ body {
   display: flex;
   flex-direction: column;
   gap: 20px;
+  height: 100vh;
+  overflow-y: auto; /* only scrolls on short windows */
 }
 .main-content {
   flex-grow: 1;
   min-width: 0; /* allows table to squish */
+  height: 100vh;
 }
 
 /* Solid Fast Panels */
@@ -61,15 +69,34 @@ body {
   border-radius: 16px;
   padding: 24px;
 }
+/* The two page panels are flush with the window edges (no outer border/radius). */
+.app-layout > .sidebar,
+.app-layout .main-table-panel {
+  border-radius: 0;
+  border-top: none;
+  border-bottom: none;
+}
+.app-layout > .sidebar { border-left: none; }
+.app-layout .main-table-panel { border-right: none; }
+
+/* Dark scrollbars everywhere (table, sidebar, dropdown lists) instead of the
+   default light Windows/Chromium ones. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: #18181b; }
+::-webkit-scrollbar-thumb {
+  background: #3f3f46; border-radius: 6px;
+  border: 2px solid #18181b; /* inset look */
+}
+::-webkit-scrollbar-thumb:hover { background: #52525b; }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+::-webkit-scrollbar-corner { background: #18181b; }
 
 .main-header { display: flex; justify-content: space-between; align-items: center;}
-.main-header h1 { 
-  font-size: 22px; 
-  font-weight: 700; 
-  margin: 0; 
-  background: linear-gradient(135deg, #fff 0%, #a5b4fc 100%); 
-  -webkit-background-clip: text; 
-  background-clip: text; color: transparent; 
+.main-header h1 {
+  font-size: 22px;
+  font-weight: 700;
+  margin: 0;
+  color: #fff;
 }
 .github-link { color: var(--text-muted); text-decoration: none; font-size: 13px;}
 .github-link:hover { color: var(--text-main); }
@@ -82,11 +109,11 @@ body {
 
 /* Buttons */
 .btn-primary {
-  background: var(--accent-primary); color: #fff; border: none;
+  background: var(--btn-blue); color: #fff; border: none;
   padding: 12px 24px; border-radius: 10px; font-weight: 600;
   cursor: pointer; transition: background-color 0.2s;
 }
-.btn-primary:hover { background: var(--accent-hover); }
+.btn-primary:hover { background: var(--btn-blue-hover); }
 .btn-primary:active { transform: translateY(1px); }
 .btn-primary:disabled { opacity: 0.5; pointer-events: none; }
 
@@ -129,7 +156,40 @@ body {
 
 .sidebar-balance { display: flex; align-items: center; justify-content: space-between; gap: 10px;}
 #btn-get-balance { font-weight: 500; font-size: 14px; font-family: inherit; }
-#total-balance-display { font-weight: 700; color: var(--accent-emerald); font-size: 16px; text-shadow: 0 0 10px rgba(16,185,129,0.3);}
+.balance-display-wrap { display: flex; align-items: center; justify-content: center; text-align: center; }
+#total-balance-display {
+  font-weight: 700; color: var(--accent-emerald); font-size: 16px; text-shadow: 0 0 10px rgba(16,185,129,0.3);
+  cursor: help; border-bottom: 1px dotted rgba(16,185,129,0.5); outline: none;
+}
+/* Shown after the total when some marketplace failed (see the tooltip). */
+#total-balance-display .balance-warn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; margin-left: 6px; vertical-align: 2px;
+  border-radius: 50%; background: var(--accent-rose); color: #fff;
+  font-size: 11px; font-weight: 700; text-shadow: none;
+}
+
+/* Total wallet breakdown, shown on hover over the balance (fixed so the
+   sidebar's scroll area can't clip it). */
+.balance-tooltip {
+  position: fixed; z-index: 2000; display: none;
+  min-width: 260px; max-width: 340px; box-sizing: border-box;
+  background: #18181b; border: 1px solid rgba(255,255,255,0.12); border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+  padding: 12px 14px; font-size: 13px; line-height: 1.5; color: var(--text-main);
+  pointer-events: none;
+}
+.balance-tooltip.visible { display: block; }
+.balance-tooltip .bt-title { font-weight: 600; margin-bottom: 6px; }
+.balance-tooltip .bt-line + .bt-line { margin-top: 4px; }
+.balance-tooltip .bt-row { display: flex; justify-content: space-between; gap: 16px; }
+.balance-tooltip .bt-name { color: var(--text-muted); white-space: nowrap; }
+.balance-tooltip .bt-amount { font-variant-numeric: tabular-nums; text-align: right; }
+.balance-tooltip .bt-sub { color: var(--text-muted); font-size: 12px; margin-left: 4px; }
+.balance-tooltip .bt-error { color: var(--accent-rose); }
+.balance-tooltip .bt-total { border-top: 1px solid rgba(255,255,255,0.1); margin-top: 6px; padding-top: 6px; font-weight: 700; }
+.balance-tooltip .bt-total .bt-name { color: var(--text-main); }
+.balance-tooltip .bt-note { color: var(--text-muted); font-size: 12px; margin-top: 8px; }
 
 /* Inputs */
 .control-box { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px;}
@@ -161,10 +221,21 @@ select.glass-input option { background-color: var(--bg-dark); color: #fff; }
 .progress-bar-glass { background: rgba(0,0,0,0.4); border-radius: 6px; height: 10px; width: 100%; overflow: hidden;}
 #progress-fill { height: 100%; width: 0%; background: var(--accent-primary); transition: width 0.3s;}
 #progress-text { font-size: 12px; color: var(--text-muted); }
+.source-notices { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.source-notices:empty { display: none; }
+.source-notice {
+  font-size: 12px; line-height: 1.4; color: #fda4af;
+  background: rgba(244, 63, 94, 0.1); border: 1px solid rgba(244, 63, 94, 0.3);
+  border-radius: 8px; padding: 8px 10px;
+}
+.source-notice a { color: #fff; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.source-notice a:hover { text-decoration: underline; }
 
 /* Table Panel */
-.main-table-panel { padding: 0; overflow: hidden; display: flex; flex-direction: column; height: calc(100vh - 40px);}
-.table-header-row { display: flex; align-items: center; justify-content: space-between; padding: 24px; border-bottom: 1px solid var(--glass-border); gap: 20px;}
+.main-table-panel { padding: 0; overflow: hidden; display: flex; flex-direction: column; height: 100vh;}
+/* Fixed 110px row; the title, the total badge, the Export button and each
+   stat's main number all sit on its horizontal center line. */
+.table-header-row { display: flex; align-items: center; justify-content: space-between; height: 110px; flex-shrink: 0; padding: 0 24px; border-bottom: 1px solid var(--glass-border); gap: 20px;}
 .table-title { display: flex; align-items: center; gap: 15px; flex-shrink: 0;}
 .profit-badge { 
   background: rgba(16, 185, 129, 0.15); color: var(--accent-emerald); 
@@ -176,12 +247,24 @@ select.glass-input option { background-color: var(--bg-dark); color: #fff; }
 
 /* Header Stats Bar */
 .header-stats {
-  display: flex; align-items: flex-start; justify-content: center; gap: 40px; flex-grow: 1; padding-top: 5px;
+  /* Spread the stats over the free width (so they don't bunch up in the middle
+     at low zoom), keeping at least 20px between them at high zoom. */
+  display: flex; justify-content: space-evenly; gap: 20px; flex: 1 1 auto; min-width: 0;
+  align-self: stretch; padding: 4px 0;
 }
-.stat-group { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
-.stat-group .stat-label { font-size: 10px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 2px;}
+/* Three rows: label | main number | sub lines. The outer two rows are equal
+   (1fr), so the main number is always centred vertically in the header. */
+.stat-group { display: grid; grid-template-rows: 1fr auto 1fr; justify-items: start; white-space: nowrap; }
+.stat-group .stat-label { align-self: end; }
+.stat-group .stat-subs { align-self: start; display: flex; flex-direction: column; }
+.stat-pace { display: flex; gap: 32px; }
+.stat-group .stat-label { font-size: 10px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 2px; white-space: nowrap;}
 .stat-group .stat-value { font-size: 16px; font-weight: 700; color: #fff; font-family: monospace; }
 .stat-group .stat-sub { font-size: 12px; font-weight: 600; font-family: monospace; }
+/* Best/Worst Deals: the $ line and the % line can come from different deals,
+   so both are shown at the same size, as two separate figures. */
+#stat-best-perc, #stat-worst-perc, #stat-avg-perc { font-size: 16px; font-weight: 700; }
+#stat-avg-time { font-size: 14px; }
 .velocity-text-group { display: flex; gap: 6px; align-items: center; font-size: 14px; font-weight: 700; font-family: monospace; color: var(--accent-emerald); }
 .velocity-text-group .neg { color: var(--accent-rose); }
 .velocity-text-group .sep { color: var(--text-muted); font-size: 12px; }
@@ -189,6 +272,8 @@ select.glass-input option { background-color: var(--bg-dark); color: #fff; }
 /* Export Dropdown */
 .export-dropdown { position: relative; }
 .export-trigger { cursor: pointer; }
+/* Export: same solid fill and radius as "Sync New Data", only more compact. */
+.btn-primary.export-trigger { padding: 9px 18px; font-size: 13px; }
 .export-menu {
   display: none; position: absolute; top: calc(100% + 8px); right: 0;
   background: #1c1c21; border: 1px solid var(--glass-border); border-radius: 10px;
@@ -220,7 +305,6 @@ select.glass-input option { background-color: var(--bg-dark); color: #fff; }
   overflow-y: auto;
   overflow-x: hidden;
   flex-grow: 1;
-  margin-right: 15px;
   position: relative;
   -webkit-overflow-scrolling: touch;
   contain: layout style paint;
@@ -246,6 +330,7 @@ select.glass-input option { background-color: var(--bg-dark); color: #fff; }
   /* `top` is set from JS to match the header row's height */
 }
 .glass-table tr.filter-row:hover td { background-color: #18181c; }
+.glass-table.filters-hidden tr.filter-row { display: none; }
 .filter-input {
   width: 100%; box-sizing: border-box; height: 30px;
   padding: 4px 8px; font-size: 12px; font-weight: normal; margin: 0; min-width: 0;

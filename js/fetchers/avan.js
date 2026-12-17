@@ -17,6 +17,7 @@ import { BaseFetcher, Transaction } from "./base.js";
 export class AvanMarketFetcher extends BaseFetcher {
   constructor() {
     super("Avan");
+    this.supportsBalance = false; // no wallet balance fetched for this source
   }
 
   // GET a same-site API endpoint. Returns { ok, status, json } so the callers
@@ -33,17 +34,33 @@ export class AvanMarketFetcher extends BaseFetcher {
       try {
         json = JSON.parse(text);
       } catch (e) {}
-      return { ok: resp.ok, status: resp.status, json };
+      // avan.market sits behind DDoS-Guard. When it decides to challenge the
+      // browser it answers API calls with 403 + an HTML "Checking your browser"
+      // page that needs a human to solve a captcha on the real site. We never
+      // try to get around that; we just flag it so the UI can tell the user.
+      const challenged =
+        !json &&
+        (resp.status === 403 ||
+          /ddos-guard|checking your browser/i.test(text));
+      return { ok: resp.ok, status: resp.status, json, challenged };
     } catch (e) {
       return { ok: false, status: 0, error: String(e) };
     }
   }
 
   async checkSession() {
+    this.sessionHint = null;
     try {
       const res = await this.apiGet(
         "https://avan.market/v1/api/users/my-profile/trades?type=trade&page=1",
       );
+      if (res.challenged) {
+        this.sessionHint = {
+          text: "Avan: DDoS-Guard wants a browser check. Open avan.market, complete the captcha, then sync again.",
+          url: "https://avan.market/",
+        };
+        return false;
+      }
       return !!(res.json && Array.isArray(res.json.items));
     } catch (e) {
       console.error("[Avan] Session check error:", e);
@@ -135,7 +152,4 @@ export class AvanMarketFetcher extends BaseFetcher {
     return [];
   }
 
-  async getBalance() {
-    return { amount: 0, currency: "USD" };
-  }
 }

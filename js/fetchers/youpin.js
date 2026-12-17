@@ -129,7 +129,7 @@ export class YoupinFetcher extends BaseFetcher {
   async getBalance() {
     try {
       const headers = await this.ensureSession();
-      if (!headers) return { amount: 0, currency: "USD" };
+      if (!headers) return { amount: 0, currency: "USD", error: "No session" };
       const resp = await fetch(
         "https://api.youpin898.com/api/user/Account/GetUserInfo",
         {
@@ -141,7 +141,7 @@ export class YoupinFetcher extends BaseFetcher {
       const json = await resp.json();
       if (!json || json.Code !== 0) {
         console.warn("[Youpin] Balance check failed, Code:", json?.Code);
-        return { amount: 0, currency: "USD" };
+        return { amount: 0, currency: "USD", error: `Code ${json?.Code}` };
       }
 
       let cny = parseFloat(json.Data.TotalMoney || 0);
@@ -174,7 +174,7 @@ export class YoupinFetcher extends BaseFetcher {
       return { amount: cny, currency: "CNY" };
     } catch (e) {
       console.error("[Youpin] Balance error:", e);
-      return { amount: 0, currency: "USD" };
+      return { amount: 0, currency: "USD", error: e.message };
     }
   }
 

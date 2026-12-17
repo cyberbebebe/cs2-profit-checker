@@ -6,7 +6,7 @@ let sortAsc = false;
 window.priceOverrides = window.priceOverrides || { buy: {}, sell: {} };
 
 let currentPage = 1;
-let pageSize = 500;
+let pageSize = 250;
 
 // Cached data — avoids re-computing currency conversion on sort/page changes
 let cachedRowsData = null;
@@ -17,7 +17,7 @@ let cachedTRs = new Map();
 
 // ---------------------------------------------------------------------------
 // Column filters
-//   • Acquired / Sold: exact market-source match (via the two <select>s).
+//   • Bought / Sold: exact market-source match (via the two <select>s).
 //   • Numeric columns: a comparator expression typed into the column input —
 //     ">5", "<10", ">=5", "<=10", "=7", a range "5-20", or a bare number
 //     (treated as ">="). Anything unparseable is ignored (acts as no filter).
@@ -93,7 +93,7 @@ function applyRowFilters(rows) {
   });
 }
 
-// Rebuild the Acquired/Sold dropdowns from the sources present in the data,
+// Rebuild the Bought/Sold dropdowns from the sources present in the data,
 // preserving the current selection when it still exists.
 function populateSourceFilters(rows) {
   const fill = (sel, values) => {
@@ -170,7 +170,7 @@ export function initTable(state) {
   document.getElementById("table-search")?.addEventListener("click", (ev) => ev.stopPropagation());
   document.getElementById("table-search")?.addEventListener("input", () => { cachedTRs.clear(); renderTable(state, true); });
 
-  // Column filters (Acquired/Sold market + numeric comparators). All re-render
+  // Column filters (Bought/Sold market + numeric comparators). All re-render
   // from the cached rows (no currency recompute), reset to page 1, and keep the
   // scroll position. Clicks are stopped so they don't reach the sort handler.
   const onFilterChange = () => {
@@ -200,6 +200,35 @@ export function initTable(state) {
     cachedTRs.clear();
     renderTable(state, true);
   });
+  // Filter row is hidden by default; the "Show Table Filters" checkbox in the sidebar
+  // shows it. Hiding it also clears the filters so no rows stay filtered out
+  // by inputs the user can't see. The choice is remembered.
+  const table = document.getElementById("transactions-table");
+  const showFiltersChk = document.getElementById("show-filters-checkbox");
+  const applyFilterRowVisibility = () => {
+    const show = showFiltersChk?.checked === true;
+    table?.classList.toggle("filters-hidden", !show);
+    if (show) positionFilterRow();
+  };
+  try {
+    chrome.storage.local.get(["showFilters"], (stored) => {
+      if (showFiltersChk) showFiltersChk.checked = stored?.showFilters === true;
+      applyFilterRowVisibility();
+    });
+  } catch (e) {
+    applyFilterRowVisibility();
+  }
+  showFiltersChk?.addEventListener("change", () => {
+    try { chrome.storage.local.set({ showFilters: showFiltersChk.checked }); } catch (e) {}
+    applyFilterRowVisibility();
+    if (!showFiltersChk.checked && document.querySelector(".filter-input.filter-active")) {
+      clearAllFilters();
+      currentPage = 1;
+      cachedTRs.clear();
+      renderTable(state, true);
+    }
+  });
+
   window.addEventListener("resize", positionFilterRow);
   requestAnimationFrame(positionFilterRow);
 
@@ -401,7 +430,7 @@ export function initTable(state) {
               if (type === "buy") rowObj.bDate = window.txOverrides[type][key]?.date || null;
               else rowObj.sDate = window.txOverrides[type][key]?.date || null;
 
-              // Days Held & ROI/Day both depend on dates — recompute and refresh cells
+              // Days Held & Profit/Day both depend on dates — recompute and refresh cells
               const { holdDays, roiPerDay } = calcHold(rowObj.bDate, rowObj.sDate, rowObj.bPriceUsd, rowObj.sPriceUsd, rowObj.profitPerc);
               rowObj.holdDays = holdDays;
               rowObj.roiPerDay = roiPerDay;
@@ -477,7 +506,7 @@ function updateRowProfit(tr, profitBadge) {
         rowObj.profitUsd = pUSD;
         rowObj.profitPerc = pPerc;
 
-        // ROI/Day depends on profit % — recompute and refresh its cell
+        // Profit/Day depends on profit % — recompute and refresh its cell
         const { holdDays, roiPerDay } = calcHold(rowObj.bDate, rowObj.sDate, bVal, sVal, pPerc);
         rowObj.holdDays = holdDays;
         rowObj.roiPerDay = roiPerDay;
@@ -665,7 +694,7 @@ function fmtD(d) {
          String(o.getMinutes()).padStart(2,'0');
 }
 
-// Derived metrics: holding period (Sold − Acquired, in days) and ROI velocity (ROI % per day held)
+// Derived metrics: holding period (Sold − Bought, in days) and Profit/Day (Profit % per day held)
 function calcHold(bDate, sDate, bPriceUsd, sPriceUsd, profitPerc) {
   let holdDays = null;
   if (bDate && sDate) {
@@ -691,12 +720,12 @@ function fmtHold(h) {
   return h.toFixed(2); // sub-day flips
 }
 
-// Display: ROI per day
+// Display: Profit % per day
 function fmtRoiDay(r) {
   return (r === null || r === undefined) ? "—" : r.toFixed(2) + "%";
 }
 
-// Color class for ROI/Day cell
+// Color class for Profit/Day cell
 function roiDayCls(r) {
   if (r === null || r === undefined) return "zero-profit";
   return r > 0 ? "pos-profit" : (r < 0 ? "neg-profit" : "zero-profit");
@@ -806,7 +835,7 @@ function sortRows(rowsData) {
       case "Profit ($)": valA = a.profitUsd; valB = b.profitUsd; break;
       case "Profit %": valA = a.profitPerc; valB = b.profitPerc; break;
       case "Days Held": valA = a.holdDays ?? -Infinity; valB = b.holdDays ?? -Infinity; break;
-      case "ROI/Day": valA = a.roiPerDay ?? -Infinity; valB = b.roiPerDay ?? -Infinity; break;
+      case "Profit/Day": valA = a.roiPerDay ?? -Infinity; valB = b.roiPerDay ?? -Infinity; break;
     }
     if (valA < valB) return sortAsc ? -1 : 1;
     if (valA > valB) return sortAsc ? 1 : -1;

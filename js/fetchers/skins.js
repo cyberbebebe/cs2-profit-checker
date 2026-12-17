@@ -21,6 +21,8 @@ export class SkinsFetcher extends BaseFetcher {
     this.sessionToken = null;
     this._historyPromise = null;
     this._tokenPromise = null;
+    // Last wallet response seen while validating the token: { data, at }.
+    this._wallet = null;
   }
 
   resetCache() {
@@ -171,7 +173,9 @@ export class SkinsFetcher extends BaseFetcher {
       });
       if (!resp.ok) return false;
       const data = await resp.json().catch(() => null);
-      return !!(data && data.success);
+      const ok = !!(data && data.success);
+      if (ok) this._wallet = { data, at: Date.now() };
+      return ok;
     } catch (e) {
       return false;
     }
@@ -220,24 +224,79 @@ export class SkinsFetcher extends BaseFetcher {
     return super.fetchWithAuth(url, { ...options, headers });
   }
 
+  // Wallet response, reusing the one the session check just fetched (the
+  // token is validated against this same endpoint) when it is fresh.
+  async _getWallet() {
+    if (this._wallet && Date.now() - this._wallet.at < 60 * 1000) {
+      return this._wallet.data;
+    }
+    const data = await this.fetchWithAuth("https://api.skins.com/secure/user/wallet");
+    if (data?.success) this._wallet = { data, at: Date.now() };
+    return data;
+  }
+
+  // Money from sales that are still on hold (trade protection): listed in the
+  // "recent" section and not paid into the wallet yet. Only SELL rows count.
+  // The section's `totalValue` can't be used: it also adds up purchases.
+  async _pendingSales() {
+    const PENDING = new Set(["HOLD"]);
+    const limit = 50;
+    let sum = 0;
+    let count = 0;
+    const skipped = {}; // "TYPE STATUS" -> count, logged for checking
+
+    for (let page = 1; page <= 200; page++) {
+      const data = await this.fetchWithAuth(
+        `https://api.skins.com/secure/market/transactions?page=${page}&limit=${limit}&section=recent`,
+      );
+      const rows = data?.success && Array.isArray(data.data) ? data.data : [];
+      if (rows.length === 0) break;
+
+      for (const tx of rows) {
+        const type = String(tx.type || "").toUpperCase();
+        const status = String(tx.status || "").toUpperCase();
+        if (type === "SELL" && PENDING.has(status)) {
+          // Same amount the ledger records as this sale's income.
+          sum += parseFloat(tx.price || tx.item?.price || 0) || 0;
+          count++;
+        } else {
+          const key = `${type || "?"} ${status || "?"}`;
+          skipped[key] = (skipped[key] || 0) + 1;
+        }
+      }
+
+      if (data.pagination) {
+        if (data.pagination.page >= data.pagination.totalPages) break;
+      } else if (rows.length < limit) {
+        break;
+      }
+      await this.sleep(300);
+    }
+
+    console.log(
+      `[Skins.com] Pending sales on hold: ${count} = $${sum.toFixed(2)}`,
+      Object.keys(skipped).length ? { notCounted: skipped } : "",
+    );
+    return sum;
+  }
+
+  // Balance = wallet balance (usable) + sales still on hold (pending).
   async getBalance() {
     try {
       const token = await this.ensureSessionToken();
-      if (!token) return { amount: 0, currency: "USD" };
+      if (!token) return { amount: 0, currency: "USD", error: "No session token" };
 
-      const walletUrl = "https://api.skins.com/secure/user/wallet";
-      const walletData = await this.fetchWithAuth(walletUrl);
-      const walletBalance = walletData?.wallet?.balance ? parseFloat(walletData.wallet.balance) : 0;
+      const walletData = await this._getWallet();
+      const walletBalance = parseFloat(walletData?.wallet?.balance || 0) || 0;
+      const pendingBalance = await this._pendingSales();
 
-      const recentUrl = "https://api.skins.com/secure/market/transactions?page=1&limit=1&section=recent";
-      const recentData = await this.fetchWithAuth(recentUrl);
-      const pendingBalance = recentData?.totalValue ? parseFloat(recentData.totalValue) : 0;
-
-      const total = walletBalance + pendingBalance;
-      return { amount: total, currency: "USD" };
+      console.log(
+        `[Skins.com] Wallet $${walletBalance.toFixed(2)} + pending sales $${pendingBalance.toFixed(2)}`,
+      );
+      return { amount: walletBalance + pendingBalance, currency: "USD" };
     } catch (e) {
       console.error("[Skins.com] Balance error:", e);
-      return { amount: 0, currency: "USD" };
+      return { amount: 0, currency: "USD", error: e.message };
     }
   }
 

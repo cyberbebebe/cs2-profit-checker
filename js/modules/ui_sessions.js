@@ -1,3 +1,5 @@
+import { showSourceHint } from "../utils.js";
+
 export function initSessionCheck(state) {
   const btn = document.getElementById("btn-check-sessions");
   const btnBalance = document.getElementById("btn-get-balance");
@@ -22,7 +24,11 @@ export function initSessionCheck(state) {
       // Reset visually before validating
       statusDot.className = "status-dot status-unknown";
 
-      const isConnected = await f.checkSession();
+      let isConnected = false;
+      try {
+        isConnected = await f.checkSession();
+      } catch (e) {}
+      showSourceHint(f);
       statusDot.className = isConnected ? "status-dot status-connected" : "status-dot status-disconnected";
     });
 

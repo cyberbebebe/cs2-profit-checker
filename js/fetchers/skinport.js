@@ -3,6 +3,7 @@ import { BaseFetcher, Transaction } from "./base.js";
 export class SkinportFetcher extends BaseFetcher {
   constructor() {
     super("Skinport");
+    this.supportsBalance = false; // no wallet balance fetched for this source
     this.cachedHistory = null;
   }
 
@@ -21,9 +22,6 @@ export class SkinportFetcher extends BaseFetcher {
   }
 
   // No balance увы
-  async getBalance() {
-    return { amount: 0, currency: "USD" };
-  }
 
   // PUBLIC API
   async getSales() {

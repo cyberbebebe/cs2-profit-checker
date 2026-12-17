@@ -2,6 +2,114 @@ import { log } from "./utils.js";
 
 const ratesCache = {};
 
+// --- Time series with chunking, timeout and a backup source ------------------
+// fetchSeries(base, symbols, start, end) -> { "YYYY-MM-DD": { SYM: rate } },
+// where 1 `base` = rate `SYM` (Frankfurter's shape).
+//
+// Frankfurter returns 10+ years in one request, but a slow answer can run past
+// Chrome's fetch timeout. So the range is split into chunks of at most a year,
+// fetched a few at a time, each with its own timeout and one retry. A chunk
+// that still fails comes from the European Central Bank instead (Frankfurter's
+// own data source), converted through EUR.
+
+const CHUNK_DAYS = 366;
+const CHUNK_PARALLEL = 3;
+const REQUEST_TIMEOUT_MS = 20000;
+
+async function fetchWithTimeout(url, ms = REQUEST_TIMEOUT_MS) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function splitRange(startStr, endStr) {
+  const chunks = [];
+  let cur = new Date(startStr + "T00:00:00Z");
+  const end = new Date(endStr + "T00:00:00Z");
+  while (cur <= end) {
+    const chunkEnd = new Date(cur.getTime() + (CHUNK_DAYS - 1) * 86400000);
+    const e = chunkEnd < end ? chunkEnd : end;
+    chunks.push([cur.toISOString().slice(0, 10), e.toISOString().slice(0, 10)]);
+    cur = new Date(e.getTime() + 86400000);
+  }
+  return chunks;
+}
+
+async function frankfurterChunk(base, symbols, s, e) {
+  const url = `https://api.frankfurter.dev/v1/${s}..${e}?base=${base}&symbols=${symbols.join(",")}`;
+  const resp = await fetchWithTimeout(url);
+  if (!resp.ok) throw new Error(`Frankfurter status ${resp.status}`);
+  const data = await resp.json();
+  if (!data || typeof data.rates !== "object") throw new Error("Frankfurter: no rates");
+  return data.rates;
+}
+
+// ECB daily reference rates: units of a currency per 1 EUR.
+async function ecbChunk(base, symbols, s, e) {
+  const curs = [...new Set([base, ...symbols])].filter((c) => c !== "EUR");
+  const url =
+    `https://data-api.ecb.europa.eu/service/data/EXR/D.${curs.join("+")}.EUR.SP00.A` +
+    `?startPeriod=${s}&endPeriod=${e}&format=csvdata`;
+  const resp = await fetchWithTimeout(url, 30000);
+  if (!resp.ok) throw new Error(`ECB status ${resp.status}`);
+  const lines = (await resp.text()).trim().split(/\r?\n/);
+  const head = (lines.shift() || "").split(",");
+  const iCur = head.indexOf("CURRENCY");
+  const iDate = head.indexOf("TIME_PERIOD");
+  const iVal = head.indexOf("OBS_VALUE");
+  if (iCur < 0 || iDate < 0 || iVal < 0) throw new Error("ECB: unexpected response");
+
+  const perEur = {}; // date -> { CUR: per 1 EUR }
+  for (const line of lines) {
+    const cols = line.split(",");
+    const v = parseFloat(cols[iVal]);
+    if (!Number.isFinite(v)) continue;
+    (perEur[cols[iDate]] ||= { EUR: 1 })[cols[iCur]] = v;
+  }
+  const out = {};
+  for (const [date, r] of Object.entries(perEur)) {
+    if (!r[base]) continue;
+    const row = {};
+    for (const sym of symbols) if (r[sym]) row[sym] = r[sym] / r[base];
+    out[date] = row;
+  }
+  return out;
+}
+
+async function fetchChunk(base, symbols, s, e) {
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      return await frankfurterChunk(base, symbols, s, e);
+    } catch (err) {
+      console.warn(`[Currency] Frankfurter ${s}..${e} failed (try ${attempt}/2):`, err.message);
+    }
+  }
+  try {
+    const rates = await ecbChunk(base, symbols, s, e);
+    log(`[Currency] Used ECB backup for ${s}..${e}`);
+    return rates;
+  } catch (err) {
+    console.error(`[Currency] ECB backup ${s}..${e} failed too:`, err.message);
+    return {};
+  }
+}
+
+export async function fetchSeries(base, symbols, startStr, endStr) {
+  const chunks = splitRange(startStr, endStr);
+  const result = {};
+  for (let i = 0; i < chunks.length; i += CHUNK_PARALLEL) {
+    const parts = await Promise.all(
+      chunks.slice(i, i + CHUNK_PARALLEL).map(([s, e]) => fetchChunk(base, symbols, s, e)),
+    );
+    for (const p of parts) Object.assign(result, p);
+  }
+  return result;
+}
+
 export async function getBulkRatesMap(
   usedCurrenciesArray,
   targetCurrency,
@@ -37,24 +145,17 @@ export async function getBulkRatesMap(
       log(
         `[Currency] Fetching BULK from ${baseCur} for symbols: ${symbols.join(",")}`,
       );
-      const url = `https://api.frankfurter.dev/v1/${startStr}..${endStr}?base=${baseCur}&symbols=${symbols.join(",")}`;
-      const resp = await fetch(url);
-
-      if (resp.ok) {
-        const data = await resp.json();
-        symbols.forEach((c) => (targetMaps[c] = {}));
-
-        if (data.rates) {
-          for (const [date, rates] of Object.entries(data.rates)) {
-            symbols.forEach((c) => {
-              if (rates[c]) {
-                targetMaps[c][date] = (1 / rates[c]) * bgnMultiplier;
-              }
-            });
+      const series = await fetchSeries(baseCur, symbols, startStr, endStr);
+      symbols.forEach((c) => (targetMaps[c] = {}));
+      for (const [date, rates] of Object.entries(series)) {
+        symbols.forEach((c) => {
+          if (rates[c]) {
+            targetMaps[c][date] = (1 / rates[c]) * bgnMultiplier;
           }
-        }
-      } else {
-        console.warn(`[Currency Bulk] Failed to fetch. Status: ${resp.status}`);
+        });
+      }
+      if (Object.keys(series).length === 0) {
+        console.warn("[Currency Bulk] No rates from Frankfurter or the ECB backup.");
       }
     }
 
@@ -136,18 +237,9 @@ async function fetchRatesInternal(from, to, startStr, endStr) {
         queryTo = "EUR";
         isBGN = true;
       }
-      url = `https://api.frankfurter.dev/v1/${startStr}..${endStr}?base=${from}&symbols=${queryTo}`;
-
-      const resp = await fetch(url);
-      if (resp.ok) {
-        const data = await resp.json();
-        if (data.rates && Array.isArray(data.rates)) {
-          data.rates.forEach((r) => (map[r.effectiveDate] = r.mid));
-        } else if (data.rates && !Array.isArray(data.rates)) {
-          for (const [date, rates] of Object.entries(data.rates)) {
-            if (rates[queryTo]) map[date] = rates[queryTo];
-          }
-        }
+      const series = await fetchSeries(from, [queryTo], startStr, endStr);
+      for (const [date, rates] of Object.entries(series)) {
+        if (rates[queryTo]) map[date] = rates[queryTo];
       }
 
       if (isBGN) {

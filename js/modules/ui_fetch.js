@@ -1,4 +1,4 @@
-import { log, serializeTransaction } from "../utils.js";
+import { log, serializeTransaction, showSourceHint } from "../utils.js";
 
 // ---------------------------------------------------------------------------
 // Incremental sync helpers
@@ -26,8 +26,10 @@ function startOfUtcDay(ms) {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 }
 
-// "Re-check last 8 days" widens the incremental cutoff to catch trades that get
-// reversed/cancelled after settling, behind the normal cutoff.
+// Every incremental sync re-checks at least the last 8 days: the cutoff is
+// moved back to 8 days ago when the newest cached trade is more recent than
+// that. Trades reversed/cancelled after settling (Steam trade protection) then
+// drop out, and status/price updates inside the window apply.
 const REVERSAL_LOOKBACK_MS = 8 * 24 * 60 * 60 * 1000;
 
 // Newest cached-transaction time for one source (across sales + buys), or null
@@ -60,17 +62,63 @@ function groupBySource(arr, names) {
 // (a page can spill just past the cutoff), then append all fresh rows. Result:
 // fresh data wins for anything in the window (status/price updates apply), rows
 // that vanished from the window drop out, and the deep history is preserved.
-function mergeIncremental(cached, fresh, cutoffMs) {
+function mergeIncremental(cached, fresh, cutoffMs, trustEmpty = false) {
   // Nothing came back. Some fetchers swallow transient errors and return [] (no
   // throw), so an empty pull is not proof the window is empty — keep the cached
   // rows intact rather than dropping the recent window. The next sync re-covers
-  // it (and a real cancellation is cleaned up by Full Resync).
-  if (fresh.length === 0) return cached;
+  // it (and a real cancellation is cleaned up by Full Resync). Fetchers that
+  // throw on every error set `trustEmptyResult`, and for them empty is real.
+  if (fresh.length === 0 && !trustEmpty) return cached;
   const freshIds = new Set(fresh.map((t) => t.tx_id));
   const kept = cached.filter(
     (t) => txTime(t) < cutoffMs && !freshIds.has(t.tx_id),
   );
   return [...kept, ...fresh];
+}
+
+// Before DMarket P2P was its own source, P2P deals were fetched into "DMarket"
+// by a legacy endpoint (now removed). Those rows stay in DMarket's cached
+// history, often at $0 and without a float, and now repeat a deal that DMarket
+// P2P reports properly. Drop such a DMarket row when it looks like a P2P one
+// (legacy "id_id" tx id, a Steam-style asset id, or a $0 price) and a DMarket
+// P2P row is the same deal: same side and asset, or same side, item and start
+// time within a few minutes. Returns how many rows were dropped.
+const P2P_SAME_DEAL_MS = 5 * 60 * 1000;
+function dropDmarketP2PDuplicates(state) {
+  const p2p = [...state.allSales, ...state.allBuys].filter(
+    (t) => t.source === "DMarket P2P",
+  );
+  if (p2p.length === 0) return 0;
+
+  const assets = new Set();
+  const starts = new Map(); // "type|name" -> [ms]
+  for (const t of p2p) {
+    if (t.asset_id) assets.add(`${t.type}|${t.asset_id}`);
+    const key = `${t.type}|${t.item_name}`;
+    if (!starts.has(key)) starts.set(key, []);
+    starts.get(key).push(t.created_at instanceof Date ? t.created_at.getTime() : 0);
+  }
+
+  const looksP2P = (t) =>
+    String(t.tx_id).includes("_") ||
+    /^\d+:\d+:\d+:\d+$/.test(String(t.asset_id || "")) ||
+    !(t.price > 0);
+  const sameDeal = (t) => {
+    if (t.asset_id && assets.has(`${t.type}|${t.asset_id}`)) return true;
+    const ms = t.created_at instanceof Date ? t.created_at.getTime() : NaN;
+    const times = starts.get(`${t.type}|${t.item_name}`) || [];
+    return times.some((p) => Math.abs(p - ms) <= P2P_SAME_DEAL_MS);
+  };
+  const isDuplicate = (t) => t.source === "DMarket" && looksP2P(t) && sameDeal(t);
+
+  const before = state.allSales.length + state.allBuys.length;
+  state.allSales = state.allSales.filter((t) => !isDuplicate(t));
+  state.allBuys = state.allBuys.filter((t) => !isDuplicate(t));
+  const dropped = before - state.allSales.length - state.allBuys.length;
+  if (dropped) {
+    log(`DMarket: removed ${dropped} old P2P row(s) now covered by DMarket P2P`);
+  }
+  return dropped;
 }
 
 export function initFetch(state) {
@@ -121,8 +169,6 @@ export function initFetch(state) {
     const forceFull = state.forceFullResync === true;
     state.forceFullResync = false;
 
-    const recheckRecent =
-      document.getElementById("recheck-recent-checkbox")?.checked === true;
     const lookbackCutoffMs = startOfUtcDay(
       Date.now() - REVERSAL_LOOKBACK_MS,
     ).getTime();
@@ -139,7 +185,7 @@ export function initFetch(state) {
         !prevFailed.has(f.name) &&
         newest !== null;
       let cutoff = incremental ? startOfUtcDay(newest) : null;
-      if (cutoff && recheckRecent && lookbackCutoffMs < cutoff.getTime()) {
+      if (cutoff && lookbackCutoffMs < cutoff.getTime()) {
         cutoff = new Date(lookbackCutoffMs);
       }
       plan[f.name] = {
@@ -182,9 +228,7 @@ export function initFetch(state) {
       ? "Full resync — re-downloading all history..."
       : isPartial
         ? "Retrying failed sources..."
-        : recheckRecent
-          ? "Syncing + re-checking last 8 days..."
-          : "Starting...";
+        : "Syncing (re-checking the last 8 days)...";
     progressFill.style.width = "5%";
     targetFetchers.forEach((f) => setDot(f.name, "unknown")); // reset to idle
 
@@ -204,6 +248,7 @@ export function initFetch(state) {
       } catch (e) {
         connected = false;
       }
+      showSourceHint(f);
 
       if (!connected) {
         setDot(f.name, "disconnected");
@@ -236,7 +281,8 @@ export function initFetch(state) {
         fetchTask("Buys", () => f.getBuys(), freshBuys),
       ]);
 
-      if (f.name === "Steam" || f.name === "DMarket") {
+      // Only sources that list an inventory (currently Steam) define this.
+      if (typeof f.getInventory === "function") {
         try {
           const items = await f.getInventory();
           if (items && items.length > 0) state.inventory.push(...items);
@@ -246,19 +292,24 @@ export function initFetch(state) {
       }
 
       // 6. Fold the fresh rows into state. On an incremental sync we merge them
-      //    over the cached history; on a full sync they replace it. If an
-      //    incremental fetch errored mid-way the fresh window may be incomplete,
-      //    so we keep the cache intact and let the next sync retry in full.
-      if (mode === "incremental" && sawError) {
+      //    over the cached history; on a full sync they replace it. If a fetch
+      //    errored mid-way the fresh rows may be incomplete, so we keep the
+      //    cache intact (when there is one) and let the next sync retry in full.
+      //    This matters for sources that are always fetched in full (e.g.
+      //    SkinPlace): an error must not replace their history with nothing.
+      const hasCache =
+        (cachedSales[f.name]?.length || 0) + (cachedBuys[f.name]?.length || 0) > 0;
+      if (sawError && hasCache) {
         state.allSales.push(...(cachedSales[f.name] || []));
         state.allBuys.push(...(cachedBuys[f.name] || []));
       } else if (mode === "incremental") {
         const cMs = cutoff.getTime();
+        const trustEmpty = f.trustEmptyResult === true;
         state.allSales.push(
-          ...mergeIncremental(cachedSales[f.name] || [], freshSales, cMs),
+          ...mergeIncremental(cachedSales[f.name] || [], freshSales, cMs, trustEmpty),
         );
         state.allBuys.push(
-          ...mergeIncremental(cachedBuys[f.name] || [], freshBuys, cMs),
+          ...mergeIncremental(cachedBuys[f.name] || [], freshBuys, cMs, trustEmpty),
         );
       } else {
         state.allSales.push(...freshSales);
@@ -275,6 +326,7 @@ export function initFetch(state) {
 
     await Promise.all(promises);
     state.failedSources = newFailed;
+    dropDmarketP2PDuplicates(state);
 
     // 7. Finish
     progressFill.style.width = "100%";
@@ -347,89 +399,217 @@ export function initFetch(state) {
   const btnBalance = document.getElementById("btn-get-balance");
   const balanceDisplay = document.getElementById("total-balance-display");
 
-  // Helper: currency rate
-  const getConversionRate = async (from, to) => {
-    if (from === to) return 1;
-    try {
-      const res = await fetch(
-        `https://api.frankfurter.dev/v1/latest?base=${from}&symbols=${to}`,
+  // Name on a marketplace's pill, e.g. "CSMoney (Bot)".
+  const displayName = (f) => {
+    const cardId = `card-${f.name.toLowerCase().replace(/\s+/g, "")}`;
+    const label = document.getElementById(cardId)?.querySelector(".pill-name");
+    return label?.textContent.trim() || f.name;
+  };
+  const fmtUsd = (n) => `$ ${n.toFixed(2)}`;
+
+  // Currency rate, looked up once per currency per balance check.
+  const rateCache = new Map();
+  const getConversionRate = (from, to) => {
+    if (from === to) return Promise.resolve(1);
+    const key = `${from}->${to}`;
+    if (!rateCache.has(key)) {
+      rateCache.set(
+        key,
+        (async () => {
+          try {
+            const res = await fetch(
+              `https://api.frankfurter.dev/v1/latest?base=${from}&symbols=${to}`,
+            );
+            const data = await res.json();
+            return data.rates[to] || 0;
+          } catch (e) {
+            console.error(`Rate fetch error (${from}->${to}):`, e);
+            return 0;
+          }
+        })(),
       );
-      const data = await res.json();
-      return data.rates[to] || 0;
-    } catch (e) {
-      console.error(`Rate fetch error (${from}->${to}):`, e);
-      return 0;
     }
+    return rateCache.get(key);
+  };
+
+  // --- Breakdown tooltip on the total ----------------------------------------
+  // Before a check it says which marketplaces are counted; after one it lists
+  // each marketplace's balance, with "$0 (Fetching Error)" for failures.
+  let lastBreakdown = null; // { rows: [{ name, amount, currency, usd, error }], total }
+  const tooltip = document.createElement("div");
+  tooltip.className = "balance-tooltip";
+  tooltip.setAttribute("role", "tooltip");
+  document.body.appendChild(tooltip);
+
+  const el = (cls, text) => {
+    const node = document.createElement(cls === "bt-row" ? "div" : "span");
+    node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const block = (cls, text) => {
+    const node = document.createElement("div");
+    node.className = cls;
+    node.textContent = text;
+    return node;
+  };
+
+  const renderTooltip = () => {
+    tooltip.replaceChildren();
+    if (!lastBreakdown) {
+      const names = state.fetchers
+        .filter((f) => f.supportsBalance !== false)
+        .map(displayName);
+      tooltip.append(
+        block("bt-title", "Total wallet"),
+        block(
+          "bt-line",
+          "Adds up your usable and pending balances from these marketplaces (the selected ones):",
+        ),
+        block("bt-line", names.join(", ")),
+        block("bt-note", "Click 💳 Total wallet to check. Details in F12 → Console."),
+      );
+      return;
+    }
+
+    tooltip.append(block("bt-title", "Balance by marketplace"));
+    for (const r of lastBreakdown.rows) {
+      const row = el("bt-row");
+      const amount = el("bt-amount");
+      if (r.error) {
+        amount.classList.add("bt-error");
+        amount.textContent = `$0 (${r.error})`;
+      } else {
+        amount.textContent = fmtUsd(r.usd);
+        if (r.currency !== "USD") {
+          amount.append(el("bt-sub", `(${r.amount.toFixed(2)} ${r.currency})`));
+        }
+      }
+      row.append(el("bt-name", r.name), amount);
+      tooltip.append(row);
+    }
+    const total = el("bt-row");
+    total.classList.add("bt-total");
+    total.append(el("bt-name", "Total"), el("bt-amount", fmtUsd(lastBreakdown.total)));
+    tooltip.append(total, block("bt-note", "Details in F12 → Console."));
+  };
+
+  const showTooltip = () => {
+    renderTooltip();
+    tooltip.classList.add("visible");
+    const r = balanceDisplay.getBoundingClientRect();
+    const tw = tooltip.offsetWidth;
+    const th = tooltip.offsetHeight;
+    const left = Math.max(8, Math.min(r.left + r.width / 2 - tw / 2, window.innerWidth - tw - 8));
+    let top = r.bottom + 8;
+    if (top + th > window.innerHeight - 8) top = Math.max(8, r.top - th - 8);
+    tooltip.style.left = `${left}px`;
+    tooltip.style.top = `${top}px`;
+  };
+  const hideTooltip = () => tooltip.classList.remove("visible");
+  balanceDisplay.addEventListener("mouseenter", showTooltip);
+  balanceDisplay.addEventListener("mouseleave", hideTooltip);
+  balanceDisplay.addEventListener("focus", showTooltip);
+  balanceDisplay.addEventListener("blur", hideTooltip);
+
+  // Balance of one marketplace, converted to USD. Never throws: a failure
+  // becomes { error } and counts as $0.
+  const balanceOf = async (f) => {
+    const row = { name: displayName(f), amount: 0, currency: "USD", usd: 0, error: null };
+    setDot(f.name, "unknown");
+    let connected = false;
+    try {
+      connected = await f.checkSession();
+    } catch (e) {
+      connected = false;
+    }
+    showSourceHint(f);
+    if (!connected) {
+      setDot(f.name, "disconnected"); // red: couldn't authenticate
+      row.error = "Not logged in";
+      console.warn(`[Balance] ${row.name}: not logged in`);
+      return row;
+    }
+
+    try {
+      const result = await f.getBalance();
+      if (!result || result.error) throw new Error(result?.error || "No data");
+      row.amount = parseFloat(result.amount) || 0;
+      row.currency = result.currency || "USD";
+      setDot(f.name, "connected"); // green: wallet retrieved
+    } catch (e) {
+      console.error(`[Balance] ${row.name}: fetching error:`, e);
+      setDot(f.name, "disconnected");
+      row.error = "Fetching Error";
+      return row;
+    }
+
+    if (row.currency === "USD" || row.amount <= 0) {
+      row.usd = row.currency === "USD" ? row.amount : 0;
+      console.log(`[Balance] ${row.name}: ${fmtUsd(row.usd)}`);
+      return row;
+    }
+    const rate = await getConversionRate(row.currency, "USD");
+    if (!rate) {
+      row.error = "Rate Error";
+      console.error(`[Balance] ${row.name}: no ${row.currency}→USD rate for ${row.amount}`);
+      return row;
+    }
+    row.usd = row.amount * rate;
+    console.log(
+      `[Balance] ${row.name}: ${row.amount} ${row.currency} -> ${fmtUsd(row.usd)} (Rate: ${rate})`,
+    );
+    return row;
   };
 
   btnBalance.addEventListener("click", async () => {
     const oldText = btnBalance.textContent;
+    const oldDisplay = balanceDisplay.innerHTML;
     btnBalance.disabled = true;
     btnBalance.textContent = "⏳...";
-    balanceDisplay.textContent = "";
+    balanceDisplay.textContent = "…";
+    rateCache.clear();
 
     try {
       const enabledFetchers = state.fetchers.filter(isEnabled);
-
       if (enabledFetchers.length === 0) {
         alert("Select marketplaces first!");
+        balanceDisplay.innerHTML = oldDisplay;
+        return;
+      }
+      // Sources without a wallet balance (Steam, Skinport, ...) are skipped.
+      const withBalance = enabledFetchers.filter((f) => f.supportsBalance !== false);
+      if (withBalance.length === 0) {
+        alert("None of the selected marketplaces has a balance check.");
+        balanceDisplay.innerHTML = oldDisplay;
         return;
       }
 
-      const promises = enabledFetchers.map(async (f) => {
-        setDot(f.name, "unknown");
-        let connected = false;
-        try {
-          connected = await f.checkSession();
-        } catch (e) {
-          connected = false;
-        }
-        if (!connected) {
-          setDot(f.name, "disconnected"); // red: couldn't authenticate
-          return { amount: 0, currency: "USD", source: f.name };
-        }
-        try {
-          const result = await f.getBalance();
-          setDot(f.name, "connected"); // green: wallet retrieved
-          return { ...result, source: f.name };
-        } catch (e) {
-          console.error(e);
-          setDot(f.name, "disconnected");
-          return { amount: 0, currency: "USD", source: f.name };
-        }
-      });
+      const rows = await Promise.all(withBalance.map(balanceOf));
+      // Biggest first, failures last.
+      rows.sort((a, b) => (!!a.error - !!b.error) || b.usd - a.usd);
+      const total = rows.reduce((sum, r) => sum + (r.error ? 0 : r.usd), 0);
+      lastBreakdown = { rows, total };
 
-      const balances = await Promise.all(promises);
-
-      let totalSumUSD = 0;
-
-      const conversionPromises = balances.map(async (b) => {
-        if (b.amount <= 0) return 0;
-
-        if (b.currency === "USD") {
-          console.log(`[Balance] ${b.source}: $${b.amount.toFixed(2)}`);
-          return b.amount;
-        } else {
-          const rate = await getConversionRate(b.currency, "USD");
-          const converted = b.amount * rate;
-          console.log(
-            `[Balance] ${b.source}: ${b.amount} ${b.currency} -> $${converted.toFixed(2)} (Rate: ${rate})`,
-          );
-          return converted;
-        }
-      });
-
-      const convertedAmounts = await Promise.all(conversionPromises);
-      totalSumUSD = convertedAmounts.reduce((sum, val) => sum + val, 0);
-
-      // Result Output
-      balanceDisplay.textContent = `$ ${totalSumUSD.toFixed(2)}`;
+      const failed = rows.filter((r) => r.error).length;
+      console.log(
+        `[Balance] Total: ${fmtUsd(total)}` +
+          (failed ? ` (${failed} marketplace(s) failed, counted as $0)` : ""),
+      );
+      balanceDisplay.textContent = fmtUsd(total);
+      if (failed) {
+        const warn = document.createElement("span");
+        warn.className = "balance-warn";
+        warn.textContent = "!";
+        balanceDisplay.append(warn);
+      }
     } catch (e) {
       console.error("Balance Check Error:", e);
       balanceDisplay.textContent = "Error";
     } finally {
       btnBalance.disabled = false;
       btnBalance.textContent = oldText;
+      if (balanceDisplay.matches(":hover, :focus")) showTooltip();
     }
   });
 }

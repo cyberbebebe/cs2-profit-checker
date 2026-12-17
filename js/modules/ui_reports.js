@@ -239,7 +239,7 @@ export function initReports(state) {
           profitPerc = profitUSD / buyPriceUSD;
         }
 
-        // Holding period (Sold − Acquired, in days) and ROI velocity (ROI per day held)
+        // Holding period (Sold − Bought, in days) and Profit/Day (Profit % per day held)
         let daysHeld = "";
         let roiPerDay = "";
         if (displayBuyDate && displaySellDate) {
@@ -269,7 +269,7 @@ export function initReports(state) {
           "Profit ($)": parseFloat(profitUSD.toFixed(2)),
           "Profit %": profitPerc,
           "Days Held": daysHeld,
-          "ROI/Day": roiPerDay,
+          "Profit/Day": roiPerDay,
         };
       });
 
@@ -322,7 +322,7 @@ export function initReports(state) {
         const cellM = XLSX.utils.encode_cell({ r: i + 1, c: 12 });
         if (ws[cellM] && typeof ws[cellM].v === "number") ws[cellM].z = "0.00";
 
-        // ROI/Day [Col N = 13] — ROI % earned per day held
+        // Profit/Day [Col N = 13] — Profit % earned per day held
         const cellN = XLSX.utils.encode_cell({ r: i + 1, c: 13 });
         if (ws[cellN] && typeof ws[cellN].v === "number") ws[cellN].z = "0.00%";
       }
@@ -541,12 +541,35 @@ export function initReports(state) {
       XLSX.utils.book_append_sheet(wb, wsSales, "Sales");
 
       // === SHEET 3: STOCKTAKING ===
+      // Steam inventory (saved at sync) plus the stock held on DMarket (listed
+      // for sale or in the DMarket inventory), fetched fresh for this report.
       let wsStock;
+      const stockItems = [...(state.inventory || [])];
+      let stockNote = "";
+      const dm = (state.fetchers || []).find((f) => f.name === "DMarket");
+      if (
+        dm &&
+        typeof dm.getStock === "function" &&
+        localStorage.getItem("enable_DMarket") !== "false"
+      ) {
+        try {
+          btn.textContent = "⏳ DMarket stock...";
+          const dmItems = await dm.getStock((msg) => (btn.textContent = `⏳ ${msg}`));
+          const have = new Set(stockItems.map((i) => i.asset_id));
+          for (const it of dmItems) if (!have.has(it.asset_id)) stockItems.push(it);
+          log(`DMarket stock: ${dmItems.length} items (on sale + inventory).`);
+        } catch (e) {
+          stockNote = `DMarket stock could not be loaded (${e.message}); it is not included.`;
+          log(stockNote);
+        }
+        btn.textContent = "⏳ Generating...";
+      }
 
-      if (state.inventory && state.inventory.length > 0) {
-        const matchedInventory = matchInventory(state.inventory, state.allBuys);
+      if (stockItems.length > 0) {
+        const matchedInventory = matchInventory(stockItems, state.allBuys);
 
-        const stockRows = matchedInventory.map((item) => {
+        // matchInventory keeps the input order; list_price comes from the input row.
+        const stockRows = matchedInventory.map((item, idx) => {
           const tempItem = {
             price: item.buy_price || 0,
             currency: item.buy_currency || "USD",
@@ -572,6 +595,8 @@ export function initReports(state) {
             [`Valuation (${targetCurrency})`]: parseFloat(
               prices.target.toFixed(2),
             ),
+            "Listed Price (USD)":
+              typeof stockItems[idx].list_price === "number" ? stockItems[idx].list_price : "-",
           };
         });
 
@@ -581,7 +606,7 @@ export function initReports(state) {
         );
 
         wsStock = XLSX.utils.json_to_sheet(stockRows);
-        wsStock["!autofilter"] = { ref: "A1:I1" };
+        wsStock["!autofilter"] = { ref: "A1:J1" };
         wsStock["!cols"] = fitColumns(stockRows);
 
         // IMMUTABLE TOTAL (Top Right)
@@ -615,8 +640,12 @@ export function initReports(state) {
         if (!wsStock["!cols"][totalColIdx + 2]) {
           wsStock["!cols"][totalColIdx + 2] = { wch: 25 };
         }
+        if (stockNote) {
+          XLSX.utils.sheet_add_aoa(wsStock, [[stockNote]], { origin: `A${lastRow + 2}` });
+        }
       } else {
         const stockData = [["Stocktaking"], ["No inventory data found."]];
+        if (stockNote) stockData.push([stockNote]);
         wsStock = XLSX.utils.aoa_to_sheet(stockData);
       }
 
@@ -624,9 +653,9 @@ export function initReports(state) {
 
       XLSX.writeFile(
         wb,
-        `Tax_Report_${targetCurrency}_${startVal}_to_${endVal}.xlsx`,
+        `Accounting_Report_${targetCurrency}_${startVal}_to_${endVal}.xlsx`,
       );
-      log("Tax Report Generated.");
+      log("Accounting Report Generated.");
     } catch (e) {
       console.error(e);
       alert("Error: " + e.message);
@@ -643,6 +672,6 @@ export function initReports(state) {
       sales: state.allSales,
       buys: state.allBuys,
     };
-    downloadJSON(dump, "tax_data_dump.json");
+    downloadJSON(dump, "accounting_data.json");
   });
 }

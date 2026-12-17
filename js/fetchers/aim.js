@@ -30,6 +30,7 @@ const OFFER_ITEMS_QUERY = `query OfferSteamItems($where: offer_steam_item_bool_e
 export class AimMarketFetcher extends BaseFetcher {
   constructor() {
     super("Aim");
+    this.supportsBalance = false; // no wallet balance fetched for this source
   }
 
   // Read Bearer token + userId from the aim.market `__user-store` cookie.
@@ -103,10 +104,6 @@ export class AimMarketFetcher extends BaseFetcher {
     }
   }
 
-  async getBalance() {
-    // Wallet balance is kept in UAH and not needed for profit reports.
-    return { amount: 0, currency: "USD" };
-  }
 
   async getSales() {
     return this.fetchItems("RECEIVE", "SELL");

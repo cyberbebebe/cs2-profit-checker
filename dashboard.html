@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/styles.css?v=3.1.0-3" />
   <script src="lib/xlsx.mini.min.js"></script>
 </head>
 
@@ -86,6 +86,12 @@
             <span class="pill-name">DMarket</span>
           </label>
 
+          <label class="session-pill" id="card-dmarketp2p" title="DMarket P2P">
+            <input type="checkbox" id="toggle-dmarketp2p" checked class="hidden-check" />
+            <span class="status-dot status-unknown"></span>
+            <span class="pill-name">DMarket (P2P)</span>
+          </label>
+
           <label class="session-pill" id="card-skinport" title="Skinport">
             <input type="checkbox" id="toggle-skinport" checked class="hidden-check" />
             <span class="status-dot status-unknown"></span>
@@ -135,8 +141,8 @@
         </div>
         <div class="sidebar-balance" style="margin-top: 15px; display: flex; gap: 10px;">
           <button id="btn-get-balance" class="btn-ghost" style="flex: 1;" disabled>💳 Total wallet</button>
-          <div id="total-balance-display"
-            style="flex: 1; text-align: center; display: flex; align-items: center; justify-content: center;">$ _____
+          <div class="balance-display-wrap" style="flex: 1;">
+            <span id="total-balance-display" tabindex="0">$ _____</span>
           </div>
         </div>
       </div>
@@ -174,15 +180,14 @@
           <label for="show-roi-day-checkbox" class="modern-checkbox-wrap">
             <input type="checkbox" id="show-roi-day-checkbox" checked />
             <div class="checkbox-visual"></div>
-            <span class="checkbox-label">Show ROI/Day Column</span>
+            <span class="checkbox-label">Show Profit/Day Column</span>
           </label>
         </div>
         <div class="control-box toggle-row">
-          <label for="recheck-recent-checkbox" class="modern-checkbox-wrap"
-            title="On the next sync, re-fetch the last 8 days of history for every selected market so reversed/cancelled trade offers are picked up (removed rows drop, status/price updates apply).">
-            <input type="checkbox" id="recheck-recent-checkbox" />
+          <label for="show-filters-checkbox" class="modern-checkbox-wrap">
+            <input type="checkbox" id="show-filters-checkbox" />
             <div class="checkbox-visual"></div>
-            <span class="checkbox-label">Re-check last 8 days (catch reversals)</span>
+            <span class="checkbox-label">Show Table Filters</span>
           </label>
         </div>
 
@@ -196,6 +201,7 @@
             <div id="progress-fill"></div>
           </div>
           <div id="progress-text">Awaiting Synchronization...</div>
+          <div id="source-notices" class="source-notices"></div>
         </div>
       </div>
     </aside>
@@ -216,38 +222,55 @@
             <div class="stat-group">
               <span class="stat-label">Deals</span>
               <span class="stat-value" id="stat-deals">0</span>
-              <span class="stat-sub text-muted" id="stat-realized-deals">0 realized</span>
+              <div class="stat-subs">
+                <span class="stat-sub text-muted" id="stat-realized-deals">0 realized</span>
+              </div>
             </div>
             <div class="stat-group">
-              <span class="stat-label">Best Deal</span>
+              <span class="stat-label">Best Deals</span>
               <span class="stat-value pos-profit" id="stat-best">—</span>
-              <span class="stat-sub pos-profit" id="stat-best-perc">—</span>
+              <div class="stat-subs">
+                <span class="stat-sub pos-profit" id="stat-best-perc">—</span>
+              </div>
             </div>
             <div class="stat-group">
-              <span class="stat-label">Worst Deal</span>
+              <span class="stat-label">Worst Deals</span>
               <span class="stat-value neg-profit" id="stat-worst">—</span>
-              <span class="stat-sub neg-profit" id="stat-worst-perc">—</span>
+              <div class="stat-subs">
+                <span class="stat-sub neg-profit" id="stat-worst-perc">—</span>
+              </div>
             </div>
             <div class="stat-group">
               <span class="stat-label">Avg Deal</span>
               <span class="stat-value" id="stat-avg">—</span>
-              <span class="stat-sub" id="stat-avg-perc">—</span>
-              <span class="stat-sub" id="stat-avg-time" style="visibility: hidden;">—</span>
+              <div class="stat-subs">
+                <span class="stat-sub" id="stat-avg-perc">—</span>
+                <span class="stat-sub" id="stat-avg-time" style="visibility: hidden;">—</span>
+              </div>
             </div>
-            <div class="stat-group">
-              <span class="stat-label">At Average</span>
-              <span class="stat-value" id="stat-avg-day">+$0/1d</span>
-              <span class="stat-sub" style="visibility: hidden;">—</span>
-            </div>
-            <div class="stat-group">
-              <span class="stat-label" style="visibility: hidden;">—</span>
-              <span class="stat-value" id="stat-avg-week">+$0/7d</span>
-              <span class="stat-sub" style="visibility: hidden;">—</span>
-            </div>
-            <div class="stat-group">
-              <span class="stat-label" style="visibility: hidden;">—</span>
-              <span class="stat-value" id="stat-avg-month">+$0/30d</span>
-              <span class="stat-sub" style="visibility: hidden;">—</span>
+            <!-- the three pace figures stay together as one block -->
+            <div class="stat-pace">
+              <div class="stat-group">
+                <span class="stat-label">At Average</span>
+                <span class="stat-value" id="stat-avg-day">+$0/1d</span>
+                <div class="stat-subs">
+                  <span class="stat-sub" style="visibility: hidden;">—</span>
+                </div>
+              </div>
+              <div class="stat-group">
+                <span class="stat-label" style="visibility: hidden;">—</span>
+                <span class="stat-value" id="stat-avg-week">+$0/7d</span>
+                <div class="stat-subs">
+                  <span class="stat-sub" style="visibility: hidden;">—</span>
+                </div>
+              </div>
+              <div class="stat-group">
+                <span class="stat-label" style="visibility: hidden;">—</span>
+                <span class="stat-value" id="stat-avg-month">+$0/30d</span>
+                <div class="stat-subs">
+                  <span class="stat-sub" style="visibility: hidden;">—</span>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -259,7 +282,7 @@
                 <button class="export-item" id="btn-profit-xlsx">📊 Profit Report (XLSX)</button>
                 <div class="export-divider"></div>
                 <div class="export-currency-row">
-                  <select id="currency-select" class="glass-input compact" title="Tax Report Currency">
+                  <select id="currency-select" class="glass-input compact" title="Accounting Report currency">
                     <option value="USD">USD</option>
                     <option value="EUR">EUR</option>
                     <option value="BGN">BGN</option>
@@ -274,10 +297,10 @@
                     <option value="HKD">HKD</option>
                   </select>
                 </div>
-                <button class="export-item" id="btn-tax-xlsx">🧾 Pre-Tax Report (XLSX)</button>
+                <button class="export-item" id="btn-tax-xlsx">🧾 Accounting Report (XLSX)</button>
                 <div class="export-divider"></div>
                 <button class="export-item export-item-muted" id="btn-profit-json">📋 Raw Data (JSON)</button>
-                <button class="export-item export-item-muted" id="btn-tax-json">📋 Tax Data (JSON)</button>
+                <button class="export-item export-item-muted" id="btn-tax-json">📋 Accounting Data (JSON)</button>
                 <div class="export-divider"></div>
                 <button class="export-item" id="btn-save-session">💾 Save Session (JSON)</button>
                 <button class="export-item" id="btn-load-session">📂 Load Session (JSON)</button>
@@ -288,7 +311,7 @@
         </div>
 
         <div class="table-scroll-container">
-          <table class="glass-table" id="transactions-table">
+          <table class="glass-table filters-hidden" id="transactions-table">
             <thead>
               <tr>
                 <th data-sort="Item" style="width: 26%;">
@@ -298,7 +321,7 @@
                       style="flex: 1; font-size: 13px; padding: 6px 10px; font-weight: normal; margin: 0; min-width: 0;">
                   </div>
                 </th>
-                <th data-sort="Buy Date" style="width: 15%;">Acquired<span class="sort-icon"></span></th>
+                <th data-sort="Buy Date" style="width: 15%;">Bought<span class="sort-icon"></span></th>
                 <th data-sort="Buy Price ($)" class="num-col" style="width: 10%;">Buy Price<span
                     class="sort-icon"></span></th>
                 <th data-sort="Sell Date" style="width: 15%;">Sold<span class="sort-icon"></span></th>
@@ -306,11 +329,11 @@
                     class="sort-icon"></span></th>
                 <th data-sort="Profit ($)" class="num-col" style="width: 10%;">Profit<span class="sort-icon"></span>
                 </th>
-                <th data-sort="Profit %" class="num-col" style="width: 10%;">ROI %<span class="sort-icon"></span></th>
+                <th data-sort="Profit %" class="num-col" style="width: 10%;">Profit %<span class="sort-icon"></span></th>
                 <th data-sort="Days Held" class="num-col th-holddays" style="width: 8%;"
-                  title="Sold − Acquired, in days">Days Held<span class="sort-icon"></span></th>
-                <th data-sort="ROI/Day" class="num-col th-roiday" style="width: 8%;" title="ROI % per day held">
-                  ROI/Day<span class="sort-icon"></span></th>
+                  title="Sold − Bought, in days">Days Held<span class="sort-icon"></span></th>
+                <th data-sort="Profit/Day" class="num-col th-roiday" style="width: 8%;" title="Profit % per day held">
+                  Profit/Day<span class="sort-icon"></span></th>
               </tr>
               <tr class="filter-row">
                 <td>
@@ -343,7 +366,7 @@
                 </td>
                 <td class="num-col">
                   <input type="text" id="filter-roi" class="glass-input filter-input" placeholder="e.g. &gt;10"
-                    title="Filter by ROI %. Examples: >10 · <0 · 5-100" />
+                    title="Filter by Profit %. Examples: >10 · <0 · 5-100" />
                 </td>
                 <td class="num-col filt-holddays">
                   <input type="text" id="filter-holddays" class="glass-input filter-input" placeholder="e.g. &gt;7"
@@ -351,7 +374,7 @@
                 </td>
                 <td class="num-col filt-roiday">
                   <input type="text" id="filter-roiday" class="glass-input filter-input" placeholder="e.g. &gt;1"
-                    title="Filter by ROI/Day. Examples: >1 · <0 · 0.5-5" />
+                    title="Filter by Profit/Day. Examples: >1 · <0 · 0.5-5" />
                 </td>
               </tr>
             </thead>
@@ -365,12 +388,12 @@
         <div class="table-pagination" id="table-pagination-controls"
           style="display: none; justify-content: space-between; align-items: center; padding: 15px 24px; border-top: 1px solid var(--glass-border); background: rgba(0,0,0,0.2);">
           <div style="display: flex; align-items: center; gap: 15px;">
-            <span id="page-info" style="color: var(--text-muted); font-size: 13px;">Showing 1 - 50 of 3000</span>
+            <span id="page-info" style="color: var(--text-muted); font-size: 13px;">Showing 1 - 250 of 3000</span>
             <select id="page-size-select" class="glass-input" style="padding: 4px 8px; font-size: 13px;">
               <option value="50">50 per page</option>
               <option value="100">100 per page</option>
-              <option value="250">250 per page</option>
-              <option value="500" selected>500 per page</option>
+              <option value="250" selected>250 per page</option>
+              <option value="500">500 per page</option>
               <option value="1000">1000 per page</option>
               <option value="99999">All (Unoptimized)</option>
             </select>

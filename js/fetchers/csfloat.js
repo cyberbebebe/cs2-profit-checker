@@ -19,7 +19,7 @@ export class CSFloatFetcher extends BaseFetcher {
       const url = "https://csfloat.com/api/v1/me";
       const data = await this.fetchWithAuth(url);
 
-      if (!data) return { amount: 0, currency: "USD" };
+      if (!data?.user) return { amount: 0, currency: "USD", error: "Empty response" };
 
       const usd = parseFloat(data.user.balance || 0);
       const locked = parseFloat(data.user.pending_balance || 0);
@@ -28,7 +28,7 @@ export class CSFloatFetcher extends BaseFetcher {
       return { amount: total, currency: "USD" };
     } catch (e) {
       console.error("[CSFloat] Balance error:", e);
-      return { amount: 0, currency: "USD" };
+      return { amount: 0, currency: "USD", error: e.message };
     }
   }
 

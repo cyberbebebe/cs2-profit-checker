@@ -223,14 +223,16 @@ export class C5GameFetcher extends BaseFetcher {
           "GET",
         );
         const data = res.json;
-        if (!data || data.success !== true) return { amount: 0, currency: "CNY" };
+        if (!data || data.success !== true) {
+          return { amount: 0, currency: "CNY", error: "Request was not successful" };
+        }
 
         const total = parseFloat(data.data.totalAmount || 0);
         return { amount: total, currency: "CNY" };
       });
     } catch (e) {
       console.error("[C5Game] Balance error:", e);
-      return { amount: 0, currency: "CNY" };
+      return { amount: 0, currency: "CNY", error: e.message };
     }
   }
 
