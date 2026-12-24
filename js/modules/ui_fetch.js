@@ -1,4 +1,8 @@
-import { log, serializeTransaction, showSourceHint } from "../utils.js";
+import { log, serializeTransaction } from "../utils.js";
+import { applyPriceRules, needsGross } from "../price_rules.js";
+import { invalidateLedger } from "./ledger.js";
+import { announceFailedLogins, checkMarket, isEnabled, setMarketStatus } from "./ui_sidebar.js";
+import { $, toast } from "./ui_shell.js";
 
 // ---------------------------------------------------------------------------
 // Incremental sync helpers
@@ -45,6 +49,31 @@ function newestCachedTime(state, source) {
   }
   return max;
 }
+
+// See BaseFetcher.historyVersion: a source whose saved history predates a fix
+// is fetched in full once.
+const historyVersionKey = (f) => `historyVersion_${f.name}`;
+function needsHistoryRefetch(f) {
+  try {
+    const saved = localStorage.getItem(historyVersionKey(f)) || "1";
+    return saved !== String(f.historyVersion || 1);
+  } catch (e) {
+    return false;
+  }
+}
+function rememberHistoryVersion(f) {
+  try {
+    localStorage.setItem(historyVersionKey(f), String(f.historyVersion || 1));
+  } catch (e) {}
+}
+
+// Trades saved by an older version without the market's own price can only get
+// it from a full download. This looks at the trades, not at a remembered version,
+// so it also works for an old session file loaded after a sync.
+const missesGross = (state, source) =>
+  [state.allSales, state.allBuys].some((list) =>
+    list.some((t) => t.source === source && needsGross(t)),
+  );
 
 // Group a transaction array into { source: [txns] }, restricted to `names`.
 function groupBySource(arr, names) {
@@ -121,40 +150,33 @@ function dropDmarketP2PDuplicates(state) {
   return dropped;
 }
 
-export function initFetch(state) {
-  const btn = document.getElementById("btn-fetch-all");
-  const btnFullResync = document.getElementById("btn-full-resync");
-  const progressFill = document.getElementById("progress-fill");
-  const progressText = document.getElementById("progress-text");
-  const panelReports = document.getElementById("panel-reports");
+// Progress under the top bar: a thin line plus one line of text next to the
+// Sync button. Outside a sync the text says how old the saved data is.
+function showProgress(percent, text) {
+  $("progress").hidden = false;
+  $("progress-fill").style.width = `${percent}%`;
+  if (text) $("sync-status").textContent = text;
+}
 
-  // Paint a marketplace pill's status dot (same styling as "Check Sessions"):
-  // "connected" = green success, "disconnected" = red failure, "unknown" = gray.
-  const setDot = (name, status) => {
-    const cardId = `card-${name.toLowerCase().replace(/\s+/g, "")}`;
-    const dot = document.getElementById(cardId)?.querySelector(".status-dot");
-    if (dot) dot.className = `status-dot status-${status}`;
-  };
-
-  const isEnabled = (f) => {
-    const toggleId = `toggle-${f.name.toLowerCase().replace(/\s+/g, "")}`;
-    const checkbox = document.getElementById(toggleId);
-    return checkbox && checkbox.checked;
+// `onDone` runs after every sync, with state.allSales/allBuys updated.
+export function initFetch(state, onDone) {
+  const btn = $("btn-fetch-all");
+  const btnFullResync = $("btn-full-resync");
+  const setBusy = (busy) => {
+    btn.disabled = busy;
+    btn.classList.toggle("busy", busy);
+    btnFullResync.disabled = busy;
   };
 
   const runSync = async () => {
-    btn.disabled = true;
-    if (btnFullResync) btnFullResync.disabled = true;
-
     // 1. Selected (checked) marketplaces. Unselected (gray) pills are ignored.
     const enabledFetchers = state.fetchers.filter(isEnabled);
 
     if (enabledFetchers.length === 0) {
-      alert("No marketplaces selected!");
-      btn.disabled = false;
-      if (btnFullResync) btnFullResync.disabled = false;
+      toast("Turn on at least one market first.");
       return;
     }
+    setBusy(true);
 
     // 2. Scope: if the previous sync left failed sources, retry ONLY those that
     //    are still selected (partial sync). Otherwise sync everything again.
@@ -183,6 +205,8 @@ export function initFetch(state) {
         !forceFull &&
         f.supportsIncremental !== false &&
         !prevFailed.has(f.name) &&
+        !needsHistoryRefetch(f) &&
+        !missesGross(state, f.name) &&
         newest !== null;
       let cutoff = incremental ? startOfUtcDay(newest) : null;
       if (cutoff && lookbackCutoffMs < cutoff.getTime()) {
@@ -196,13 +220,13 @@ export function initFetch(state) {
 
     // 4. Snapshot the cached rows for the sources we're about to sync (the
     //    incremental base), then remove those sources from the live arrays.
-    //    Sources NOT being synced are kept on a partial run and dropped on a
-    //    full run (mirrors the previous "clear all, refetch enabled" behavior).
+    //    Sources NOT being synced keep their saved rows, so switching a market
+    //    off doesn't delete its history. Only a Full Resync starts from nothing.
     const targetNames = new Set(targetFetchers.map((f) => f.name));
     const cachedSales = groupBySource(state.allSales, targetNames);
     const cachedBuys = groupBySource(state.allBuys, targetNames);
 
-    if (!isPartial) {
+    if (forceFull) {
       state.allSales = [];
       state.allBuys = [];
       state.inventory = [];
@@ -220,20 +244,17 @@ export function initFetch(state) {
     const updateProgress = (actionName) => {
       completedSteps++;
       const pct = Math.round((completedSteps / totalSteps) * 100);
-      progressFill.style.width = `${pct}%`;
-      progressText.textContent = `${pct}% - ${actionName} Done`;
+      showProgress(pct, `${pct}% · ${actionName} done`);
     };
 
-    progressText.textContent = forceFull
-      ? "Full resync — re-downloading all history..."
+    showProgress(5, forceFull
+      ? "Downloading the full history…"
       : isPartial
-        ? "Retrying failed sources..."
-        : "Syncing (re-checking the last 8 days)...";
-    progressFill.style.width = "5%";
-    targetFetchers.forEach((f) => setDot(f.name, "unknown")); // reset to idle
+        ? "Retrying failed markets…"
+        : "Syncing the last 8 days…");
 
     // 5. Fetch each target. A source "fails" if its session check fails or a
-    //    data request throws — it gets a red dot and is queued for next retry.
+    //    data request throws — it is marked in the sidebar and queued for next retry.
     const newFailed = new Set();
 
     const promises = targetFetchers.map(async (f) => {
@@ -242,16 +263,7 @@ export function initFetch(state) {
       if (typeof f.resetCache === "function") f.resetCache();
       log(`${f.name}: Fetching (${mode})...`);
 
-      let connected = false;
-      try {
-        connected = await f.checkSession();
-      } catch (e) {
-        connected = false;
-      }
-      showSourceHint(f);
-
-      if (!connected) {
-        setDot(f.name, "disconnected");
+      if (!(await checkMarket(f))) {
         newFailed.add(f.name);
         // Keep this source's cached data (nothing was refetched).
         state.allSales.push(...(cachedSales[f.name] || []));
@@ -317,10 +329,11 @@ export function initFetch(state) {
       }
 
       if (sawError) {
-        setDot(f.name, "disconnected");
+        setMarketStatus(f, "error");
         newFailed.add(f.name);
       } else {
-        setDot(f.name, "connected");
+        setMarketStatus(f, "ok");
+        rememberHistoryVersion(f);
       }
     });
 
@@ -329,26 +342,15 @@ export function initFetch(state) {
     dropDmarketP2PDuplicates(state);
 
     // 7. Finish
-    progressFill.style.width = "100%";
+    applyPriceRules(state);
+    invalidateLedger(state);
     const failedCount = newFailed.size;
-    const incrementalCount = targetFetchers.filter(
-      (f) => plan[f.name].mode === "incremental" && !newFailed.has(f.name),
-    ).length;
-    progressText.textContent =
-      `${forceFull ? "Full resync" : isPartial ? "Retried failed" : "Done"}! ` +
-      `Sales: ${state.allSales.length}, Buys: ${state.allBuys.length}` +
-      (incrementalCount ? ` · ${incrementalCount} incremental` : "") +
-      (failedCount
-        ? ` · ${failedCount} failed — next sync retries only these`
-        : "");
-
     state.dataFetched = state.allSales.length > 0 || state.allBuys.length > 0;
-    if (state.dataFetched) panelReports.classList.remove("disabled");
-    btn.innerHTML = failedCount
-      ? "<span>🔁 Retry Failed Sources</span>"
-      : "<span>🔄 Sync New Data</span>";
-    btn.disabled = false;
-    if (btnFullResync) btnFullResync.disabled = false;
+    if (failedCount < targetFetchers.length) state.savedAt = Date.now();
+    $("progress").hidden = true;
+    btn.querySelector(".label").textContent = failedCount ? `Retry ${failedCount} failed` : "Sync";
+    btn.title = failedCount ? `Retries only: ${[...newFailed].join(", ")}` : "";
+    setBusy(false);
 
     // Persist locally so the data survives closing/reopening the dashboard.
     // Skipped if nothing came back (so a transient failure doesn't wipe cache).
@@ -359,7 +361,7 @@ export function initFetch(state) {
             sales: state.allSales.map(serializeTransaction),
             buys: state.allBuys.map(serializeTransaction),
             inventory: state.inventory,
-            savedAt: Date.now(),
+            savedAt: state.savedAt,
           },
         });
       } catch (e) {
@@ -367,8 +369,8 @@ export function initFetch(state) {
       }
     }
 
-    // Table auto-updates after every sync (full or partial).
-    btn.dispatchEvent(new Event("fetchComplete"));
+    announceFailedLogins();
+    onDone();
   };
 
   btn.addEventListener("click", runSync);
@@ -377,239 +379,19 @@ export function initFetch(state) {
   // history for every selected market (clean rebuild / recovery). Clears any
   // pending failed-source retry so it targets all enabled sources, not just the
   // failed subset.
-  if (btnFullResync) {
-    btnFullResync.addEventListener("click", () => {
-      if (btn.disabled) return;
-      if (
-        state.dataFetched &&
-        !confirm(
-          "Full Resync re-downloads the ENTIRE history for every selected market. " +
-            "This is slower than a normal sync. Continue?",
-        )
-      ) {
-        return;
-      }
-      state.forceFullResync = true;
-      state.failedSources = new Set();
-      runSync();
-    });
-  }
-
-  // BALANCE CHECKER
-  const btnBalance = document.getElementById("btn-get-balance");
-  const balanceDisplay = document.getElementById("total-balance-display");
-
-  // Name on a marketplace's pill, e.g. "CSMoney (Bot)".
-  const displayName = (f) => {
-    const cardId = `card-${f.name.toLowerCase().replace(/\s+/g, "")}`;
-    const label = document.getElementById(cardId)?.querySelector(".pill-name");
-    return label?.textContent.trim() || f.name;
-  };
-  const fmtUsd = (n) => `$ ${n.toFixed(2)}`;
-
-  // Currency rate, looked up once per currency per balance check.
-  const rateCache = new Map();
-  const getConversionRate = (from, to) => {
-    if (from === to) return Promise.resolve(1);
-    const key = `${from}->${to}`;
-    if (!rateCache.has(key)) {
-      rateCache.set(
-        key,
-        (async () => {
-          try {
-            const res = await fetch(
-              `https://api.frankfurter.dev/v1/latest?base=${from}&symbols=${to}`,
-            );
-            const data = await res.json();
-            return data.rates[to] || 0;
-          } catch (e) {
-            console.error(`Rate fetch error (${from}->${to}):`, e);
-            return 0;
-          }
-        })(),
-      );
-    }
-    return rateCache.get(key);
-  };
-
-  // --- Breakdown tooltip on the total ----------------------------------------
-  // Before a check it says which marketplaces are counted; after one it lists
-  // each marketplace's balance, with "$0 (Fetching Error)" for failures.
-  let lastBreakdown = null; // { rows: [{ name, amount, currency, usd, error }], total }
-  const tooltip = document.createElement("div");
-  tooltip.className = "balance-tooltip";
-  tooltip.setAttribute("role", "tooltip");
-  document.body.appendChild(tooltip);
-
-  const el = (cls, text) => {
-    const node = document.createElement(cls === "bt-row" ? "div" : "span");
-    node.className = cls;
-    if (text !== undefined) node.textContent = text;
-    return node;
-  };
-  const block = (cls, text) => {
-    const node = document.createElement("div");
-    node.className = cls;
-    node.textContent = text;
-    return node;
-  };
-
-  const renderTooltip = () => {
-    tooltip.replaceChildren();
-    if (!lastBreakdown) {
-      const names = state.fetchers
-        .filter((f) => f.supportsBalance !== false)
-        .map(displayName);
-      tooltip.append(
-        block("bt-title", "Total wallet"),
-        block(
-          "bt-line",
-          "Adds up your usable and pending balances from these marketplaces (the selected ones):",
-        ),
-        block("bt-line", names.join(", ")),
-        block("bt-note", "Click 💳 Total wallet to check. Details in F12 → Console."),
-      );
+  btnFullResync.addEventListener("click", () => {
+    if (
+      state.dataFetched &&
+      !confirm(
+        "Full resync downloads the whole history of every market that is on. " +
+          "It is slower than a normal sync, and saved trades of markets that " +
+          "are off are removed. Continue?",
+      )
+    ) {
       return;
     }
-
-    tooltip.append(block("bt-title", "Balance by marketplace"));
-    for (const r of lastBreakdown.rows) {
-      const row = el("bt-row");
-      const amount = el("bt-amount");
-      if (r.error) {
-        amount.classList.add("bt-error");
-        amount.textContent = `$0 (${r.error})`;
-      } else {
-        amount.textContent = fmtUsd(r.usd);
-        if (r.currency !== "USD") {
-          amount.append(el("bt-sub", `(${r.amount.toFixed(2)} ${r.currency})`));
-        }
-      }
-      row.append(el("bt-name", r.name), amount);
-      tooltip.append(row);
-    }
-    const total = el("bt-row");
-    total.classList.add("bt-total");
-    total.append(el("bt-name", "Total"), el("bt-amount", fmtUsd(lastBreakdown.total)));
-    tooltip.append(total, block("bt-note", "Details in F12 → Console."));
-  };
-
-  const showTooltip = () => {
-    renderTooltip();
-    tooltip.classList.add("visible");
-    const r = balanceDisplay.getBoundingClientRect();
-    const tw = tooltip.offsetWidth;
-    const th = tooltip.offsetHeight;
-    const left = Math.max(8, Math.min(r.left + r.width / 2 - tw / 2, window.innerWidth - tw - 8));
-    let top = r.bottom + 8;
-    if (top + th > window.innerHeight - 8) top = Math.max(8, r.top - th - 8);
-    tooltip.style.left = `${left}px`;
-    tooltip.style.top = `${top}px`;
-  };
-  const hideTooltip = () => tooltip.classList.remove("visible");
-  balanceDisplay.addEventListener("mouseenter", showTooltip);
-  balanceDisplay.addEventListener("mouseleave", hideTooltip);
-  balanceDisplay.addEventListener("focus", showTooltip);
-  balanceDisplay.addEventListener("blur", hideTooltip);
-
-  // Balance of one marketplace, converted to USD. Never throws: a failure
-  // becomes { error } and counts as $0.
-  const balanceOf = async (f) => {
-    const row = { name: displayName(f), amount: 0, currency: "USD", usd: 0, error: null };
-    setDot(f.name, "unknown");
-    let connected = false;
-    try {
-      connected = await f.checkSession();
-    } catch (e) {
-      connected = false;
-    }
-    showSourceHint(f);
-    if (!connected) {
-      setDot(f.name, "disconnected"); // red: couldn't authenticate
-      row.error = "Not logged in";
-      console.warn(`[Balance] ${row.name}: not logged in`);
-      return row;
-    }
-
-    try {
-      const result = await f.getBalance();
-      if (!result || result.error) throw new Error(result?.error || "No data");
-      row.amount = parseFloat(result.amount) || 0;
-      row.currency = result.currency || "USD";
-      setDot(f.name, "connected"); // green: wallet retrieved
-    } catch (e) {
-      console.error(`[Balance] ${row.name}: fetching error:`, e);
-      setDot(f.name, "disconnected");
-      row.error = "Fetching Error";
-      return row;
-    }
-
-    if (row.currency === "USD" || row.amount <= 0) {
-      row.usd = row.currency === "USD" ? row.amount : 0;
-      console.log(`[Balance] ${row.name}: ${fmtUsd(row.usd)}`);
-      return row;
-    }
-    const rate = await getConversionRate(row.currency, "USD");
-    if (!rate) {
-      row.error = "Rate Error";
-      console.error(`[Balance] ${row.name}: no ${row.currency}→USD rate for ${row.amount}`);
-      return row;
-    }
-    row.usd = row.amount * rate;
-    console.log(
-      `[Balance] ${row.name}: ${row.amount} ${row.currency} -> ${fmtUsd(row.usd)} (Rate: ${rate})`,
-    );
-    return row;
-  };
-
-  btnBalance.addEventListener("click", async () => {
-    const oldText = btnBalance.textContent;
-    const oldDisplay = balanceDisplay.innerHTML;
-    btnBalance.disabled = true;
-    btnBalance.textContent = "⏳...";
-    balanceDisplay.textContent = "…";
-    rateCache.clear();
-
-    try {
-      const enabledFetchers = state.fetchers.filter(isEnabled);
-      if (enabledFetchers.length === 0) {
-        alert("Select marketplaces first!");
-        balanceDisplay.innerHTML = oldDisplay;
-        return;
-      }
-      // Sources without a wallet balance (Steam, Skinport, ...) are skipped.
-      const withBalance = enabledFetchers.filter((f) => f.supportsBalance !== false);
-      if (withBalance.length === 0) {
-        alert("None of the selected marketplaces has a balance check.");
-        balanceDisplay.innerHTML = oldDisplay;
-        return;
-      }
-
-      const rows = await Promise.all(withBalance.map(balanceOf));
-      // Biggest first, failures last.
-      rows.sort((a, b) => (!!a.error - !!b.error) || b.usd - a.usd);
-      const total = rows.reduce((sum, r) => sum + (r.error ? 0 : r.usd), 0);
-      lastBreakdown = { rows, total };
-
-      const failed = rows.filter((r) => r.error).length;
-      console.log(
-        `[Balance] Total: ${fmtUsd(total)}` +
-          (failed ? ` (${failed} marketplace(s) failed, counted as $0)` : ""),
-      );
-      balanceDisplay.textContent = fmtUsd(total);
-      if (failed) {
-        const warn = document.createElement("span");
-        warn.className = "balance-warn";
-        warn.textContent = "!";
-        balanceDisplay.append(warn);
-      }
-    } catch (e) {
-      console.error("Balance Check Error:", e);
-      balanceDisplay.textContent = "Error";
-    } finally {
-      btnBalance.disabled = false;
-      btnBalance.textContent = oldText;
-      if (balanceDisplay.matches(":hover, :focus")) showTooltip();
-    }
+    state.forceFullResync = true;
+    state.failedSources = new Set();
+    runSync();
   });
 }

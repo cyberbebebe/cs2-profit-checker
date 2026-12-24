@@ -2,16 +2,20 @@
 // paging side by side. So every cs.money call from CSMoney (P2P) and
 // CSMoney (Bot), session checks included, goes through one queue:
 //   - one request at a time,
-//   - each starts at least `gapMs` after the previous one started (2.5s, and
-//     doubled after every 429, up to 10s, for as long as the dashboard is open),
+//   - each starts at least `gapMs` after the previous one started. That is 0.5s:
+//     146 requests in a row at this pace got no 429 (December 2026). After a 429
+//     it is 1.5s, then doubled after every further one, up to 10s, for as long
+//     as the dashboard is open,
 //   - a 429 pauses the WHOLE queue (Retry-After, or 5s, 10s, 20s, 40s) and
 //     the request is tried again; after MAX_TRIES it gives up with
 //     RateLimitError so the sync marks CSMoney failed and keeps its cache.
 // A retried 429 still shows in DevTools as a red request; it is handled.
 
-const MIN_GAP_MS = 2500;
+const MIN_GAP_MS = 500;
+const SAFE_GAP_MS = 1500; // the least after a 429
 const MAX_GAP_MS = 10000;
 const MAX_TRIES = 5;
+const REQUEST_TIMEOUT_MS = 45000;
 
 let queue = Promise.resolve();
 let nextStartAt = 0; // earliest time the next request may start (ms)
@@ -42,9 +46,20 @@ export class RateLimitError extends Error {
 // Queued cs.money request with the site's cookies; returns the Response.
 export async function csmoneyRequest(url, options = {}, name = "CSMoney") {
   for (let attempt = 1; ; attempt++) {
-    const resp = await schedule(() =>
-      fetch(url, { method: "GET", credentials: "include", ...options }),
-    );
+    // A request that hangs would hold up every cs.money call behind it, so
+    // each one gives up after REQUEST_TIMEOUT_MS (the sync then marks it failed).
+    const resp = await schedule(async () => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+      try {
+        return await fetch(url, { method: "GET", credentials: "include", ...options, signal: ctrl.signal });
+      } catch (e) {
+        if (e.name === "AbortError") throw new Error(`cs.money did not answer within ${REQUEST_TIMEOUT_MS / 1000}s`);
+        throw e;
+      } finally {
+        clearTimeout(timer);
+      }
+    });
     if (resp.status !== 429) return resp;
 
     if (attempt >= MAX_TRIES) {
@@ -59,7 +74,7 @@ export async function csmoneyRequest(url, options = {}, name = "CSMoney") {
         : 5000 * 2 ** (attempt - 1);
     // Pause everyone, not just this request, and space requests further apart.
     nextStartAt = Math.max(nextStartAt, Date.now() + pauseMs);
-    gapMs = Math.min(gapMs * 2, MAX_GAP_MS);
+    gapMs = Math.min(Math.max(gapMs * 2, SAFE_GAP_MS), MAX_GAP_MS);
     console.warn(
       `[${name}] 429 from cs.money: pausing all cs.money requests ${pauseMs / 1000}s, ` +
         `then retrying (${attempt}/${MAX_TRIES - 1}); gap now ${gapMs / 1000}s`,

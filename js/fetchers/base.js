@@ -31,6 +31,26 @@ export function extractDopplerPhase(name) {
   return { name, phase: "" };
 }
 
+// Markets name Doppler phases differently: Youpin leaves the rare gems in
+// Chinese, C5Game says "P1". Every phase is stored under its English name.
+// Done in the Transaction constructor, so data saved before this is fixed too
+// when it is loaded.
+const PHASE_NAMES = {
+  红宝石: "Ruby",
+  蓝宝石: "Sapphire",
+  黑珍珠: "Black Pearl",
+  绿宝石: "Emerald",
+};
+
+export function normalizePhase(value) {
+  const phase = String(value || "").trim();
+  for (const [chinese, english] of Object.entries(PHASE_NAMES)) {
+    if (phase.includes(chinese)) return english;
+  }
+  const number = phase.match(/^(?:p|phase)?\s*([1-4])\s*(?:阶段)?$/i);
+  return number ? `Phase ${number[1]}` : phase;
+}
+
 export class Transaction {
   constructor(data) {
     this.source = data.source; // "DMarket", "CSFloat"...
@@ -41,6 +61,11 @@ export class Transaction {
 
     this.price = parseFloat(data.price || 0);
     this.currency = data.currency; // "USD", "CNY"...
+    // Only where a fee or bonus is applied (see price_rules.js): the market's
+    // own price, and the time of the deal when created_at is something else.
+    if (Number.isFinite(data.gross)) this.gross = data.gross;
+    const dealAt = toValidDate(data.deal_at, null);
+    if (dealAt) this.deal_at = dealAt;
 
     this.created_at = toValidDate(data.created_at, new Date());
     this.verified_at = toValidDate(data.verified_at, null);
@@ -48,7 +73,7 @@ export class Transaction {
     // Metadata
     this.float_val =
       data.float_val !== undefined ? parseFloat(data.float_val) : 0;
-    this.phase = data.phase || "";
+    this.phase = normalizePhase(data.phase);
     this.pattern = data.pattern !== undefined ? parseInt(data.pattern) : -1;
   }
 }
@@ -75,6 +100,11 @@ export class BaseFetcher {
     // set this to false: the Total wallet check then skips them and leaves
     // them out of its per-marketplace breakdown.
     this.supportsBalance = true;
+
+    // Bump in a fetcher when a fix means its saved history must be downloaded
+    // again once: the next sync then fetches that source in full (others stay
+    // incremental) and remembers the version afterwards.
+    this.historyVersion = 1;
 
     // True when getSales/getBuys throw on any failed request instead of
     // returning what they have. Then an empty incremental result really means

@@ -47,6 +47,24 @@ export function tradeHoldUnlockTime(buyTime) {
 const FLOATLESS_SOURCES = new Set(["Aim", "Avan"]);
 
 export function matchTransactions(sales, buys) {
+  return matchLedger(sales, buys).matches;
+}
+
+// A link the user made by hand (txOverrides.match) names its purchase by tx id,
+// plus asset id where one order holds several items (links saved by older
+// versions have only the tx id).
+export function isLinkedBuy(link, buy) {
+  return (
+    !!link.buy_tx_id &&
+    String(link.buy_tx_id) === String(buy.tx_id) &&
+    (!link.buy_asset_id || String(link.buy_asset_id) === String(buy.asset_id))
+  );
+}
+
+// Matches every sale to a purchase. `linkFor(sale)` returns the user's manual
+// link for that sale, if any. Returns the matches and the set of purchases
+// they use, so what is left is the unsold stock.
+export function matchLedger(sales, buys, linkFor = () => null) {
   // 1. Organize Buys into Lookup Maps
   const buyFloatMap = {}; // name|float -> Array of Buys (for float_val > 0)
   const buyAssetMap = {}; // AssetID -> Array of Buys (for DMarket)
@@ -85,6 +103,25 @@ export function matchTransactions(sales, buys) {
   // function is re-run on every render).
   const used = new Set();
 
+  // Manual links go first: the purchase the user picked is taken before the
+  // automatic matching can give it to another sale.
+  const manual = new Map(); // sale -> purchase, or null when it isn't in the data
+  const linked = sales.map((sale) => [sale, linkFor(sale)]).filter(([, link]) => link);
+  if (linked.length > 0) {
+    const buysByTx = new Map();
+    for (const b of buys) {
+      const id = String(b.tx_id);
+      if (!buysByTx.has(id)) buysByTx.set(id, []);
+      buysByTx.get(id).push(b);
+    }
+    for (const [sale, link] of linked) {
+      const candidates = buysByTx.get(String(link.buy_tx_id)) || [];
+      const buy = candidates.find((b) => !used.has(b) && isLinkedBuy(link, b)) || null;
+      if (buy) used.add(buy);
+      manual.set(sale, buy);
+    }
+  }
+
   // Latest still-available buy in `list` that satisfies the date rule. Buys are
   // oldest-first, so scanning from the end backward matches the latest purchase (LIFO).
   const findFirst = (list, saleTime, requireHold) => {
@@ -114,6 +151,10 @@ export function matchTransactions(sales, buys) {
   const fallbackQueue = []; // float-less skin sales deferred to pass 2
 
   for (const sale of orderedSales) {
+    if (manual.has(sale)) {
+      decided.push({ sale, match: manual.get(sale), matchType: "manual" });
+      continue;
+    }
     let match = null;
     let matchType = "none";
     const saleTime = getTxDate(sale).getTime();
@@ -183,7 +224,7 @@ export function matchTransactions(sales, buys) {
   */
 
   // 5. Build results (order is irrelevant downstream — the table re-sorts).
-  return decided.map(({ sale, match, matchType }) => {
+  const matches = decided.map(({ sale, match, matchType }) => {
     const buyPrice = match ? match.price : 0;
     const profit = sale.price - buyPrice;
 
@@ -207,7 +248,9 @@ export function matchTransactions(sales, buys) {
       buy_created_at: match ? match.created_at : null,
       buy_verified_at: match ? match.verified_at : null,
       buy_tx_id: match ? match.tx_id : "",
+      buy_asset_id: match ? match.asset_id : "",
       buy_currency: match ? match.currency : "USD",
+      buy_gross: match?.gross, // the market's own price, where a fee or bonus applies
 
       // Sell Info
       sell_source: sale.source,
@@ -215,7 +258,9 @@ export function matchTransactions(sales, buys) {
       sell_created_at: sale.created_at,
       sell_verified_at: sale.verified_at,
       sell_tx_id: sale.tx_id,
+      sell_asset_id: sale.asset_id,
       sell_currency: sale.currency,
+      sell_gross: sale.gross,
 
       // Stats
       profit: parseFloat(profit.toFixed(2)),
@@ -228,6 +273,8 @@ export function matchTransactions(sales, buys) {
       match_type: matchType,
     };
   });
+
+  return { matches, usedBuys: used };
 }
 
 export function matchInventory(inventoryItems, allBuys) {

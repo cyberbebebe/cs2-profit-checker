@@ -165,17 +165,9 @@ export class C5GameFetcher extends BaseFetcher {
           }
         },
       });
-      const result = results?.[0]?.result || {
-        ok: false,
-        status: 0,
-        error: "no result",
-      };
-      if (result.json && result.json.errorCode === 101) {
-        console.warn(
-          `[C5Game] errorCode 101 "Not login" on ${url} — request is missing the 'x-source' header (see pageFetch). Auth token is fine; the gateway rejects unsourced calls.`,
-        );
-      }
-      return result;
+      return (
+        results?.[0]?.result || { ok: false, status: 0, error: "no result" }
+      );
     } catch (e) {
       // executeScript itself failed (tab closed, missing permission, etc.)
       return { ok: false, status: 0, error: String(e) };
@@ -193,8 +185,13 @@ export class C5GameFetcher extends BaseFetcher {
         );
         const ok = !!(res.json && res.json.errorCode === 0);
         if (!ok) {
-          if (res.json) {
-            // Reached the API but not authenticated / rejected (e.g. sign error)
+          if (res.json?.errorCode === 101) {
+            // "Not login": signed out, or the saved login has expired.
+            console.warn(
+              "[C5Game] Not logged in. Log in on www.c5game.com, then sync again.",
+            );
+          } else if (res.json) {
+            // Reached the API but rejected for another reason
             console.warn(
               `[C5Game] Session check rejected (errorCode=${res.json.errorCode}, msg=${res.json.errorMsg || ""}).`,
             );

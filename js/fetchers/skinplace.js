@@ -35,10 +35,13 @@ function nameAndPhase(item) {
   return { name, phase: fromShort || item.phase || "" };
 }
 
-// "2026-12-01 16:06:45" -> Date (parsed the same way as before), or null.
+// "2026-12-01 16:06:45" -> Date, or null. SkinPlace gives UTC without saying so,
+// and a plain `new Date()` would read it as the user's local time.
 function parseTime(value) {
   if (!value) return null;
-  const d = new Date(value);
+  const text = String(value).trim();
+  const noZone = /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(text);
+  const d = new Date(noZone ? `${text.replace(" ", "T")}Z` : value);
   return isNaN(d.getTime()) ? null : d;
 }
 
@@ -142,6 +145,7 @@ export class SkinPlaceFetcher extends BaseFetcher {
             asset_id: String(item.id || ""),
             item_name: name,
             price,
+            gross: price, // the bonus is added in price_rules.js
             currency: "USD",
             created_at: parseTime(item.time_created || tx.time_created),
             verified_at: parseTime(item.time_finished || tx.time_finished),

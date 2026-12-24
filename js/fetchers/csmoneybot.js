@@ -1,10 +1,17 @@
 import { BaseFetcher, Transaction, extractDopplerPhase } from "./base.js";
-import { csmoneyGet, csmoneyRequest, RateLimitError } from "./csmoney_queue.js";
+import { csmoneyGet, csmoneyRequest } from "./csmoney_queue.js";
 
+// Prices are cs.money's own here. Until April 22, 2024 they included a top-up
+// bonus, which price_rules.js takes off.
 export class CSMoneyBotFetcher extends BaseFetcher {
   constructor() {
     super("CSMoneyBot");
     this._historyPromise = null;
+    // v2: a failed page used to end the fetch quietly and save a cut-off
+    // history (old trades went missing). v3: prices before 2024-04-22 without
+    // the top-up bonus. v4: skins without a name are skipped. Each bump
+    // downloads the saved history in full once.
+    this.historyVersion = 4;
   }
 
   resetCache() {
@@ -49,39 +56,35 @@ export class CSMoneyBotFetcher extends BaseFetcher {
   async fetchHistory() {
     const history = [];
     let cursor = null;
-    const limit = 1000;
+    // The site gives about 100 trades per page, also when asked for more.
+    const limit = 100;
 
     while (true) {
       let url = `https://cs.money/api/public/v3/trade/transactions?app_id=730&limit=${limit}&type=trade&status=completed`;
       if (cursor) url += `&cursor=${encodeURIComponent(cursor)}`;
 
-      try {
-        // Shares the one-at-a-time cs.money queue with CSMoney (P2P).
-        const data = await csmoneyGet(url, this.name);
-
-        if (!data || !Array.isArray(data.items)) {
-          console.warn("[CSMoneyBot] Unexpected response structure:", data);
-          break;
-        }
-
-        if (data.items.length === 0) break;
-
-        const before = history.length;
-        for (const raw of data.items) {
-          history.push(...this.convertCSMoneyBotTx(raw));
-        }
-
-        if (this.reachedCutoff(history.slice(before))) break;
-        
-        if (!data.cursor) break;
-        cursor = data.cursor;
-
-        await this.sleep(1500);
-      } catch (e) {
-        console.error(`[CSMoneyBot] Error fetching:`, e);
-        if (e instanceof RateLimitError) throw e;
-        break;
+      // Shares the one-at-a-time cs.money queue (and its gap) with CSMoney.
+      // Any failure throws, so the sync marks CSMoneyBot failed and keeps the
+      // saved history instead of replacing it with a cut-off one.
+      const data = await csmoneyGet(url, this.name);
+      if (!data || !Array.isArray(data.items)) {
+        throw new Error("Unexpected response from cs.money trade history");
       }
+
+      if (data.items.length === 0) break;
+
+      for (const raw of data.items) {
+        history.push(...this.convertCSMoneyBotTx(raw));
+      }
+
+      // Most trades come back with empty offer_skins and make no rows, so the
+      // cutoff is checked against the trades' own time, not the rows'. A page
+      // of empty trades would otherwise never count as "old enough to stop".
+      const pageTimes = data.items.map((raw) => ({ created_at: new Date(raw.time) }));
+      if (this.reachedCutoff(pageTimes)) break;
+
+      if (!data.cursor || data.cursor === cursor) break;
+      cursor = data.cursor;
     }
 
     return history;
@@ -119,11 +122,14 @@ export class CSMoneyBotFetcher extends BaseFetcher {
     const transactions = [];
 
     if (raw.type !== "trade" || raw.status !== "completed") return [];
-    if (!Array.isArray(raw.offer_skins)) return [];
+    // A trade can come back with no skins (offer_skins: []), or with skins that
+    // cs.money no longer knows (no name). Those add nothing: no row is made.
+    if (!Array.isArray(raw.offer_skins) || raw.offer_skins.length === 0) return [];
 
     let createdDate = new Date(raw.time);
 
     for (const skin of raw.offer_skins) {
+      if (!skin || !String(skin.name || "").trim()) continue;
       const isBuy = skin.type === "bot";
       const isSell = skin.type === "partner";
       
@@ -150,6 +156,7 @@ export class CSMoneyBotFetcher extends BaseFetcher {
       asset_id: String(item.asset_id || ""),
       item_name: cleanName,
       price: price,
+      gross: price,
       currency: "USD",
       created_at: createdDate,
       verified_at: createdDate,

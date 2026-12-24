@@ -3,432 +3,339 @@
 
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>CS2 Profit Checker</title>
-  <!-- Modern Font -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/styles.css?v=3.1.0-3" />
-  <script src="lib/xlsx.mini.min.js"></script>
+  <link rel="icon" href="icons/icon48.png" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <script type="module" src="js/dashboard.js"></script>
 </head>
 
 <body>
-  <!-- Abstract Glows -->
-  <div class="bg-orb bg-orb-1"></div>
-  <div class="bg-orb bg-orb-2"></div>
+  <!-- Line icons, used as <svg class="icon"><use href="#i-name"/></svg> -->
+  <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" /></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" /></symbol>
+    <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V5a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6" /><path d="M17 14h.01" /></symbol>
+    <symbol id="i-sync" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4L3 10M4 13a8 8 0 0 0 14.3 4L21 14M3 4v6h6M21 20v-6h-6" /></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m-4-4 4 4 4-4M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2" /></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2" /></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5" /></symbol>
+    <symbol id="i-sheet" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M4 9.5h16M4 14.8h16M10 9.5V20" /></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12" /></symbol>
+    <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4zM12 10v4.5M12 17h.01" /></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" /></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" /><path d="m8.5 12.2 2.5 2.5 4.6-5" /></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M12 3.5 4 7.8v8.4l8 4.3 8-4.3V7.8zM4 7.8l8 4.4 8-4.4M12 12.2v8.3" /></symbol>
+    <symbol id="i-gain" viewBox="0 0 24 24"><path d="m3 16 6-6 4 4 8-8M15 6h6v6" /></symbol>
+    <symbol id="i-loss" viewBox="0 0 24 24"><path d="m3 8 6 6 4-4 8 8M15 18h6v-6" /></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></symbol>
+    <symbol id="i-columns" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M15 4v16" /></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7L12 7M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7L12 17" /></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" stroke-width="1.4" d="M10.23 4.92L10.61 2.10L13.39 2.10L13.77 4.92L15.76 5.74L18.02 4.01L19.99 5.98L18.26 8.24L19.08 10.23L21.90 10.61L21.90 13.39L19.08 13.77L18.26 15.76L19.99 18.02L18.02 19.99L15.76 18.26L13.77 19.08L13.39 21.90L10.61 21.90L10.23 19.08L8.24 18.26L5.98 19.99L4.01 18.02L5.74 15.76L4.92 13.77L2.10 13.39L2.10 10.61L4.92 10.23L5.74 8.24L4.01 5.98L5.98 4.01L8.24 5.74zM8.1 12a3.9 3.9 0 1 0 7.8 0a3.9 3.9 0 1 0 -7.8 0z" /></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="m15.5 5 3.5 3.5M4 20l1-4.5L16.6 3.9a1.8 1.8 0 0 1 2.5 0l1 1a1.8 1.8 0 0 1 0 2.5L8.5 19z" /></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="12" height="12" rx="2" /><path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3" /></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5m-5 5 5-5 5 5" /></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14m-5-5 5 5 5-5" /></symbol>
+  </svg>
 
-  <div class="app-layout">
+  <header class="topbar">
+    <button type="button" id="btn-sidebar" class="btn square" title="Show or hide the marketplaces" aria-label="Show or hide the marketplaces">
+      <svg class="icon"><use href="#i-panel" /></svg>
+    </button>
+    <img src="icons/icon128.png" class="logo" alt="" />
+    <h1>CS2 Profit Checker</h1>
 
-    <!-- LEFT SIDEBAR -->
-    <aside class="sidebar glass-panel">
-      <header class="main-header">
-        <h1>CS2 Profit Checker</h1>
-        <a href="https://github.com/cyberbebebe/cs2-profit-checker" target="_blank"
-          class="github-link">GitHub<span>↗</span></a>
-      </header>
-
-      <hr class="divider" />
-
-      <!-- Marketplaces -->
-      <div class="sidebar-section">
-        <div class="section-header">
-          <h2>Marketplaces</h2>
-          <button id="btn-check-sessions" class="icon-btn" title="Check Sessions"
-            style="display: flex; align-items: center; gap: 6px;"><span class="refresh-icon">↻</span><span
-              style="font-size: 14px;">Check</span></button>
-        </div>
-        <div class="sessions-grid">
-          <label class="session-pill" id="card-csfloat" title="CSFloat">
-            <input type="checkbox" id="toggle-csfloat" checked class="hidden-check" />
-            <span class="status-dot status-unknown"></span>
-            <span class="pill-name">CSFloat</span>
-          </label>
-
-          <label class="session-pill" id="card-buffmarket" title="BuffMarket">
-            <input type="checkbox" id="toggle-buffmarket" checked class="hidden-check" />
-            <span class="status-dot status-unknown"></span>
-            <span class="pill-name">BuffMarket</span>
-          </label>
-
-          <label class="session-pill" id="card-csmoney" title="CSMoney">
-            <input type="checkbox" id="toggle-csmoney" checked class="hidden-check" />
-            <span class="status-dot status-unknown"></span>
-            <span class="pill-name">CSMoney (P2P)</span>
-          </label>
-
-          <label class="session-pill" id="card-buff163" title="Buff163">
-            <input type="checkbox" id="toggle-buff163" checked class="hidden-check" />
-            <span class="status-dot status-unknown"></span>
-            <span class="pill-name">Buff163</span>
-          </label>
-
-          <label class="session-pill" id="card-youpin" title="Youpin">
-            <input type="checkbox" id="toggle-youpin" checked class="hidden-check" />
-            <span class="status-dot status-unknown"></span>
-            <span class="pill-name">Youpin</span>
-          </label>
-
-          <label class="session-pill" id="card-c5game" title="C5Game">
-            <input type="checkbox" id="toggle-c5game" checked class="hidden-check" />
-            <span class="status-dot status-unknown"></span>
-            <span class="pill-name">C5Game</span>
-          </label>
-
-          <label class="session-pill" id="card-skinswap" title="SkinSwap">
-            <input type="checkbox" id="toggle-skinswap" checked class="hidden-check" />
-            <span class="status-dot status-unknown"></span>
-            <span class="pill-name">SkinSwap (P2P)</span>
-          </label>
-
-          <label class="session-pill" id="card-dmarket" title="DMarket">
-            <input type="checkbox" id="toggle-dmarket" checked class="hidden-check" />
-            <span class="status-dot status-unknown"></span>
-            <span class="pill-name">DMarket</span>
-          </label>
-
-          <label class="session-pill" id="card-dmarketp2p" title="DMarket P2P">
-            <input type="checkbox" id="toggle-dmarketp2p" checked class="hidden-check" />
-            <span class="status-dot status-unknown"></span>
-            <span class="pill-name">DMarket (P2P)</span>
-          </label>
-
-          <label class="session-pill" id="card-skinport" title="Skinport">
-            <input type="checkbox" id="toggle-skinport" checked class="hidden-check" />
-            <span class="status-dot status-unknown"></span>
-            <span class="pill-name">Skinport</span>
-          </label>
-        </div>
-
-        <div class="section-header" style="margin-top: 15px;">
-          <h2>Insta-sell, Trade & other</h2>
-        </div>
-        <div class="sessions-grid">
-          <label class="session-pill" id="card-skins" title="Skins">
-            <input type="checkbox" id="toggle-skins" checked class="hidden-check" />
-            <span class="status-dot status-unknown"></span>
-            <span class="pill-name">Skins</span>
-          </label>
-
-          <label class="session-pill" id="card-skinplace" title="SkinPlace">
-            <input type="checkbox" id="toggle-skinplace" checked class="hidden-check" />
-            <span class="status-dot status-unknown"></span>
-            <span class="pill-name">SkinPlace</span>
-          </label>
-
-          <label class="session-pill" id="card-csmoneybot" title="CSMoneyBot">
-            <input type="checkbox" id="toggle-csmoneybot" checked class="hidden-check" />
-            <span class="status-dot status-unknown"></span>
-            <span class="pill-name">CSMoney (Bot)</span>
-          </label>
-
-          <label class="session-pill" id="card-avan" title="Avan Market">
-            <input type="checkbox" id="toggle-avan" checked class="hidden-check" />
-            <span class="status-dot status-unknown"></span>
-            <span class="pill-name">Avan</span>
-          </label>
-
-          <label class="session-pill" id="card-aim" title="Aim Market">
-            <input type="checkbox" id="toggle-aim" checked class="hidden-check" />
-            <span class="status-dot status-unknown"></span>
-            <span class="pill-name">Aim</span>
-          </label>
-
-          <label class="session-pill" id="card-steam" title="Steam">
-            <input type="checkbox" id="toggle-steam" checked class="hidden-check" />
-            <span class="status-dot status-unknown"></span>
-            <span class="pill-name">Steam</span>
-          </label>
-        </div>
-        <div class="sidebar-balance" style="margin-top: 15px; display: flex; gap: 10px;">
-          <button id="btn-get-balance" class="btn-ghost" style="flex: 1;" disabled>💳 Total wallet</button>
-          <div class="balance-display-wrap" style="flex: 1;">
-            <span id="total-balance-display" tabindex="0">$ _____</span>
-          </div>
+    <div class="menu">
+      <button type="button" class="btn" data-menu>
+        <svg class="icon"><use href="#i-calendar" /></svg>
+        <span id="period-label">Period</span>
+        <svg class="icon small"><use href="#i-chevron" /></svg>
+      </button>
+      <div class="menu-panel left" id="period-menu">
+        <div class="preset-grid" id="period-presets"></div>
+        <div class="field-row">
+          <label class="field">From <input type="month" id="report-start-month" class="input" /></label>
+          <label class="field">To <input type="month" id="report-end-month" class="input" /></label>
         </div>
       </div>
-
-      <hr class="divider" />
-
-      <!-- Filters & Data -->
-      <div class="sidebar-section">
-        <h2>Dashboard time period & settings</h2>
-        <div class="control-row">
-          <div class="control-box">
-            <label>Start</label>
-            <input type="month" id="report-start-month" class="glass-input full-width" />
-          </div>
-          <div class="control-box">
-            <label>End</label>
-            <input type="month" id="report-end-month" class="glass-input full-width" />
-          </div>
-        </div>
-        <div class="control-box toggle-row">
-          <label for="include-buys-checkbox" class="modern-checkbox-wrap">
-            <input type="checkbox" id="include-buys-checkbox" />
-            <div class="checkbox-visual"></div>
-            <span class="checkbox-label">Show Unsold Items</span>
-          </label>
-        </div>
-        <div class="control-box toggle-row">
-          <label for="show-days-held-checkbox" class="modern-checkbox-wrap">
-            <input type="checkbox" id="show-days-held-checkbox" checked />
-            <div class="checkbox-visual"></div>
-            <span class="checkbox-label">Show Days Held Column</span>
-          </label>
-        </div>
-        <div class="control-box toggle-row">
-          <label for="show-roi-day-checkbox" class="modern-checkbox-wrap">
-            <input type="checkbox" id="show-roi-day-checkbox" checked />
-            <div class="checkbox-visual"></div>
-            <span class="checkbox-label">Show Profit/Day Column</span>
-          </label>
-        </div>
-        <div class="control-box toggle-row">
-          <label for="show-filters-checkbox" class="modern-checkbox-wrap">
-            <input type="checkbox" id="show-filters-checkbox" />
-            <div class="checkbox-visual"></div>
-            <span class="checkbox-label">Show Table Filters</span>
-          </label>
-        </div>
-
-        <button id="btn-fetch-all" class="btn-primary full-width action-btn">⚡ Sync Market Data</button>
-        <button id="btn-full-resync" class="btn-ghost full-width" style="margin-top: 10px;"
-          title="Ignore the local cache and re-download the complete transaction history for every selected market. Use this for a fresh market or to recover after errors.">🧹
-          Full Resync (all history)</button>
-
-        <div class="progress-wrap sidebar-progress">
-          <div class="progress-bar-glass">
-            <div id="progress-fill"></div>
-          </div>
-          <div id="progress-text">Awaiting Synchronization...</div>
-          <div id="source-notices" class="source-notices"></div>
-        </div>
-      </div>
-    </aside>
-
-    <!-- MAIN CONTENT -->
-    <main class="main-content">
-      <!-- Dashboard Table -->
-      <section class="glass-panel main-table-panel" id="panel-reports">
-        <div class="table-header-row">
-          <div class="table-title">
-            <h2>Transaction Ledger</h2>
-            <span id="ui-total-profit" class="profit-badge">$0.00</span>
-          </div>
-
-
-          <!-- Inline Stats Bar -> 3-row design -->
-          <div id="stats-bar" class="header-stats" style="display: none;">
-            <div class="stat-group">
-              <span class="stat-label">Deals</span>
-              <span class="stat-value" id="stat-deals">0</span>
-              <div class="stat-subs">
-                <span class="stat-sub text-muted" id="stat-realized-deals">0 realized</span>
-              </div>
-            </div>
-            <div class="stat-group">
-              <span class="stat-label">Best Deals</span>
-              <span class="stat-value pos-profit" id="stat-best">—</span>
-              <div class="stat-subs">
-                <span class="stat-sub pos-profit" id="stat-best-perc">—</span>
-              </div>
-            </div>
-            <div class="stat-group">
-              <span class="stat-label">Worst Deals</span>
-              <span class="stat-value neg-profit" id="stat-worst">—</span>
-              <div class="stat-subs">
-                <span class="stat-sub neg-profit" id="stat-worst-perc">—</span>
-              </div>
-            </div>
-            <div class="stat-group">
-              <span class="stat-label">Avg Deal</span>
-              <span class="stat-value" id="stat-avg">—</span>
-              <div class="stat-subs">
-                <span class="stat-sub" id="stat-avg-perc">—</span>
-                <span class="stat-sub" id="stat-avg-time" style="visibility: hidden;">—</span>
-              </div>
-            </div>
-            <!-- the three pace figures stay together as one block -->
-            <div class="stat-pace">
-              <div class="stat-group">
-                <span class="stat-label">At Average</span>
-                <span class="stat-value" id="stat-avg-day">+$0/1d</span>
-                <div class="stat-subs">
-                  <span class="stat-sub" style="visibility: hidden;">—</span>
-                </div>
-              </div>
-              <div class="stat-group">
-                <span class="stat-label" style="visibility: hidden;">—</span>
-                <span class="stat-value" id="stat-avg-week">+$0/7d</span>
-                <div class="stat-subs">
-                  <span class="stat-sub" style="visibility: hidden;">—</span>
-                </div>
-              </div>
-              <div class="stat-group">
-                <span class="stat-label" style="visibility: hidden;">—</span>
-                <span class="stat-value" id="stat-avg-month">+$0/30d</span>
-                <div class="stat-subs">
-                  <span class="stat-sub" style="visibility: hidden;">—</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Export Dropdown -->
-          <div class="table-actions">
-            <div class="export-dropdown" id="export-dropdown">
-              <button class="btn-primary compact-btn export-trigger" id="btn-export-trigger">⬇ Export</button>
-              <div class="export-menu" id="export-menu">
-                <button class="export-item" id="btn-profit-xlsx">📊 Profit Report (XLSX)</button>
-                <div class="export-divider"></div>
-                <div class="export-currency-row">
-                  <select id="currency-select" class="glass-input compact" title="Accounting Report currency">
-                    <option value="USD">USD</option>
-                    <option value="EUR">EUR</option>
-                    <option value="BGN">BGN</option>
-                    <option value="AUD">AUD</option>
-                    <option value="BRL">BRL</option>
-                    <option value="CAD">CAD</option>
-                    <option value="CHF">CHF</option>
-                    <option value="CNY">CNY</option>
-                    <option value="CZK">CZK</option>
-                    <option value="DKK">DKK</option>
-                    <option value="GBP">GBP</option>
-                    <option value="HKD">HKD</option>
-                  </select>
-                </div>
-                <button class="export-item" id="btn-tax-xlsx">🧾 Accounting Report (XLSX)</button>
-                <div class="export-divider"></div>
-                <button class="export-item export-item-muted" id="btn-profit-json">📋 Raw Data (JSON)</button>
-                <button class="export-item export-item-muted" id="btn-tax-json">📋 Accounting Data (JSON)</button>
-                <div class="export-divider"></div>
-                <button class="export-item" id="btn-save-session">💾 Save Session (JSON)</button>
-                <button class="export-item" id="btn-load-session">📂 Load Session (JSON)</button>
-                <input type="file" id="input-load-session" accept="application/json,.json" hidden />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="table-scroll-container">
-          <table class="glass-table filters-hidden" id="transactions-table">
-            <thead>
-              <tr>
-                <th data-sort="Item" style="width: 26%;">
-                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px;">
-                    <span>Item<span class="sort-icon"></span></span>
-                    <input type="text" id="table-search" class="glass-input" placeholder="Search..."
-                      style="flex: 1; font-size: 13px; padding: 6px 10px; font-weight: normal; margin: 0; min-width: 0;">
-                  </div>
-                </th>
-                <th data-sort="Buy Date" style="width: 15%;">Bought<span class="sort-icon"></span></th>
-                <th data-sort="Buy Price ($)" class="num-col" style="width: 10%;">Buy Price<span
-                    class="sort-icon"></span></th>
-                <th data-sort="Sell Date" style="width: 15%;">Sold<span class="sort-icon"></span></th>
-                <th data-sort="Sell Income ($)" class="num-col" style="width: 10%;">Sell Income<span
-                    class="sort-icon"></span></th>
-                <th data-sort="Profit ($)" class="num-col" style="width: 10%;">Profit<span class="sort-icon"></span>
-                </th>
-                <th data-sort="Profit %" class="num-col" style="width: 10%;">Profit %<span class="sort-icon"></span></th>
-                <th data-sort="Days Held" class="num-col th-holddays" style="width: 8%;"
-                  title="Sold − Bought, in days">Days Held<span class="sort-icon"></span></th>
-                <th data-sort="Profit/Day" class="num-col th-roiday" style="width: 8%;" title="Profit % per day held">
-                  Profit/Day<span class="sort-icon"></span></th>
-              </tr>
-              <tr class="filter-row">
-                <td>
-                  <button id="btn-clear-filters" class="filter-clear-btn" title="Reset all column filters">✕ Clear
-                    filters</button>
-                </td>
-                <td>
-                  <select id="filter-buy-source" class="glass-input filter-input"
-                    title="Show only items acquired on this market">
-                    <option value="">All markets</option>
-                  </select>
-                </td>
-                <td class="num-col">
-                  <input type="text" id="filter-buy-price" class="glass-input filter-input" placeholder="e.g. &gt;5"
-                    title="Filter by buy price. Examples: >5 · <10 · 5-20" />
-                </td>
-                <td>
-                  <select id="filter-sell-source" class="glass-input filter-input"
-                    title="Show only items sold on this market">
-                    <option value="">All markets</option>
-                  </select>
-                </td>
-                <td class="num-col">
-                  <input type="text" id="filter-sell-price" class="glass-input filter-input" placeholder="e.g. &gt;5"
-                    title="Filter by sell income. Examples: >5 · <10 · 5-20" />
-                </td>
-                <td class="num-col">
-                  <input type="text" id="filter-profit" class="glass-input filter-input" placeholder="e.g. &gt;0"
-                    title="Filter by profit ($). Examples: >0 · <-2 · 1-50" />
-                </td>
-                <td class="num-col">
-                  <input type="text" id="filter-roi" class="glass-input filter-input" placeholder="e.g. &gt;10"
-                    title="Filter by Profit %. Examples: >10 · <0 · 5-100" />
-                </td>
-                <td class="num-col filt-holddays">
-                  <input type="text" id="filter-holddays" class="glass-input filter-input" placeholder="e.g. &gt;7"
-                    title="Filter by days held. Examples: >7 · <30 · 1-14" />
-                </td>
-                <td class="num-col filt-roiday">
-                  <input type="text" id="filter-roiday" class="glass-input filter-input" placeholder="e.g. &gt;1"
-                    title="Filter by Profit/Day. Examples: >1 · <0 · 0.5-5" />
-                </td>
-              </tr>
-            </thead>
-            <tbody id="table-body">
-              <tr class="empty-row">
-                <td colspan="9">No synced data for this period. Click Sync Data to begin.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="table-pagination" id="table-pagination-controls"
-          style="display: none; justify-content: space-between; align-items: center; padding: 15px 24px; border-top: 1px solid var(--glass-border); background: rgba(0,0,0,0.2);">
-          <div style="display: flex; align-items: center; gap: 15px;">
-            <span id="page-info" style="color: var(--text-muted); font-size: 13px;">Showing 1 - 250 of 3000</span>
-            <select id="page-size-select" class="glass-input" style="padding: 4px 8px; font-size: 13px;">
-              <option value="50">50 per page</option>
-              <option value="100">100 per page</option>
-              <option value="250" selected>250 per page</option>
-              <option value="500">500 per page</option>
-              <option value="1000">1000 per page</option>
-              <option value="99999">All (Unoptimized)</option>
-            </select>
-          </div>
-          <div style="display: flex; gap: 10px;">
-            <button id="btn-prev-page" class="btn-ghost" style="padding: 6px 12px;">Previous</button>
-            <button id="btn-next-page" class="btn-ghost" style="padding: 6px 12px;">Next</button>
-          </div>
-        </div>
-      </section>
-    </main>
-
-  </div>
-
-  <!-- Manual match modal: link a sale to a specific purchase -->
-  <div id="manual-match-modal" class="mm-backdrop">
-    <div class="mm-dialog">
-      <div class="mm-header">
-        <div>
-          <div class="mm-title">Match a purchase to this sale</div>
-          <div class="mm-subtitle" id="mm-item-name"></div>
-        </div>
-        <button id="mm-close" class="mm-close-btn" title="Close">✕</button>
-      </div>
-      <div class="mm-toolbar">
-        <label class="mm-checkbox">
-          <input type="checkbox" id="mm-show-all" /> Show all items (not just this name)
-        </label>
-        <button id="mm-clear" class="mm-clear-btn">Clear match</button>
-      </div>
-      <div id="mm-list" class="mm-list"></div>
     </div>
-  </div>
+    <select id="display-currency" class="input" title="Currency for the table and the cards. Results are worked out in US dollars and shown at the latest rate." aria-label="Display currency"></select>
 
-  <script type="module" src="js/dashboard.js"></script>
+    <span class="spacer"></span>
+
+    <span id="sync-status" class="muted" role="status"></span>
+    <div class="menu">
+      <button type="button" class="btn" id="btn-get-balance" data-menu>
+        <svg class="icon"><use href="#i-wallet" /></svg>
+        <span class="hide-narrow">Wallet</span>
+        <strong id="total-balance-display"></strong>
+      </button>
+      <div class="menu-panel wallet-panel">
+        <div class="menu-title">Total wallet <strong id="wallet-total"></strong></div>
+        <div id="wallet-list"></div>
+        <p class="muted" id="wallet-note"></p>
+        <button type="button" class="btn wide" id="btn-refresh-balance">Check again</button>
+      </div>
+    </div>
+    <div class="menu split">
+      <button type="button" class="btn primary" id="btn-fetch-all">
+        <svg class="icon"><use href="#i-sync" /></svg>
+        <span class="label">Sync</span>
+      </button>
+      <button type="button" class="btn primary square" data-menu aria-label="More sync options">
+        <svg class="icon small"><use href="#i-chevron" /></svg>
+      </button>
+      <div class="menu-panel info-panel">
+        <button type="button" class="menu-item danger" id="btn-full-resync" data-close>
+          <svg class="icon"><use href="#i-warning" /></svg>
+          <span>Full resync
+            <small>Downloads the whole history again. Slow, and removes saved trades of markets that are off.</small>
+          </span>
+        </button>
+      </div>
+    </div>
+    <div class="menu">
+      <button type="button" class="btn" data-menu>
+        <svg class="icon"><use href="#i-file" /></svg>
+        <span class="hide-narrow">Session</span>
+        <svg class="icon small"><use href="#i-chevron" /></svg>
+      </button>
+      <div class="menu-panel info-panel">
+        <button type="button" class="menu-item" id="btn-load-session" data-close>
+          <svg class="icon"><use href="#i-upload" /></svg>
+          <span>Load session <small>Open a saved file. It replaces the trades shown now.</small></span>
+        </button>
+        <button type="button" class="menu-item" id="btn-save-session" data-close>
+          <svg class="icon"><use href="#i-download" /></svg>
+          <span>Save session <small>All trades and your edits in one file, as a backup or for another computer.</small></span>
+        </button>
+        <input type="file" id="input-load-session" accept="application/json,.json" hidden />
+      </div>
+    </div>
+    <div class="menu">
+      <button type="button" class="btn" data-menu>
+        <svg class="icon"><use href="#i-download" /></svg>
+        <span class="hide-narrow">Export</span>
+        <svg class="icon small"><use href="#i-chevron" /></svg>
+      </button>
+      <div class="menu-panel export-panel">
+        <h4>Excel reports for the selected period</h4>
+        <button type="button" class="menu-item" id="btn-profit-xlsx"><svg class="icon"><use href="#i-sheet" /></svg> Profit report</button>
+        <label class="check indent"><input type="checkbox" id="include-buys-checkbox" /> Include unsold items</label>
+        <button type="button" class="menu-item" id="btn-tax-xlsx"><svg class="icon"><use href="#i-sheet" /></svg> Accounting report</button>
+        <label class="field inline indent">Currency <select id="currency-select" class="input"></select></label>
+        <h4>Raw data (JSON)</h4>
+        <button type="button" class="menu-item" id="btn-profit-json" data-close><svg class="icon"><use href="#i-code" /></svg> Matched trades</button>
+        <button type="button" class="menu-item" id="btn-tax-json" data-close><svg class="icon"><use href="#i-code" /></svg> All sales and purchases</button>
+      </div>
+    </div>
+    <div class="progress" id="progress" hidden><div id="progress-fill"></div></div>
+  </header>
+
+  <aside class="sidebar">
+    <div class="market-list" id="market-list"></div>
+    <div class="login-notice" id="login-notice" hidden>
+      <strong id="login-notice-title"></strong>
+      <div class="login-notice-icons" id="login-notice-icons"></div>
+      <div id="login-notice-hints"></div>
+      <button type="button" class="btn wide" id="btn-open-failed">
+        <svg class="icon"><use href="#i-external" /></svg>
+        <span></span>
+      </button>
+      <button type="button" class="link" id="btn-recheck-failed">Check them again</button>
+    </div>
+    <div class="sidebar-foot">
+      <div class="sidebar-foot-row">
+        <span class="muted" id="market-selected"></span>
+        <button type="button" class="link" id="btn-select-all">Turn all on</button>
+      </div>
+      <button type="button" class="btn wide" id="btn-check-sessions">
+        <svg class="icon"><use href="#i-sync" /></svg>
+        Check logins
+      </button>
+      <a class="muted" href="https://github.com/cyberbebebe/cs2-profit-checker" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </aside>
+
+  <main>
+    <section class="stats" aria-label="Totals of the rows below">
+      <div class="stat wide-stat" id="stat-net">
+        <div>
+          <h2>Net profit</h2>
+          <div class="stat-value">—</div>
+          <div class="stat-details"></div>
+        </div>
+        <svg id="stat-curve" viewBox="0 0 120 40" preserveAspectRatio="none" hidden role="img" aria-label="Running profit over the period">
+          <line class="curve-zero" x1="0" x2="120" />
+          <polyline class="curve-line" />
+          <circle class="curve-dot" r="3" />
+        </svg>
+        <span id="curve-tip" class="curve-tip" hidden></span>
+      </div>
+      <div class="stat" id="stat-avg"><h2>Average deal</h2><div class="stat-value">—</div><div class="stat-details"></div></div>
+      <div class="stat" id="stat-best"><h2>Best deal</h2><div class="stat-value">—</div><div class="stat-details"></div></div>
+      <div class="stat" id="stat-worst"><h2>Worst deal</h2><div class="stat-value">—</div><div class="stat-details"></div></div>
+      <div class="stat" id="stat-wins"><h2>Average profit / loss</h2><div class="stat-value">—</div><div class="stat-details"></div></div>
+      <div class="stat" id="stat-pace"><h2>Daily average</h2><div class="stat-value">—</div><div class="stat-details"></div></div>
+    </section>
+
+    <section class="panel" aria-label="Trades">
+      <div class="toolbar">
+        <label class="search">
+          <svg class="icon"><use href="#i-search" /></svg>
+          <input type="search" id="table-search" placeholder="Item, float, pattern or market" aria-label="Search" />
+          <kbd>/</kbd>
+        </label>
+        <div class="tabs" id="view-tabs">
+          <button type="button" data-view="all"><svg class="icon"><use href="#i-list" /></svg>All <span class="tab-count"></span></button>
+          <button type="button" data-view="sold"><svg class="icon"><use href="#i-check" /></svg>Sold <span class="tab-count"></span></button>
+          <button type="button" data-view="unsold"><svg class="icon"><use href="#i-box" /></svg>Unsold <span class="tab-count"></span></button>
+          <button type="button" data-view="profit"><svg class="icon"><use href="#i-gain" /></svg>Profit <span class="tab-count"></span></button>
+          <button type="button" data-view="loss"><svg class="icon"><use href="#i-loss" /></svg>Loss <span class="tab-count"></span></button>
+        </div>
+        <span class="spacer"></span>
+        <span class="muted" id="row-count"></span>
+        <button type="button" class="link" id="btn-clear-filters" hidden>Clear</button>
+        <div class="menu">
+          <button type="button" class="btn" data-menu>
+            <svg class="icon"><use href="#i-filter" /></svg>
+            Filters <span class="count-badge" id="filter-count"></span>
+          </button>
+          <div class="menu-panel filter-panel" id="filter-menu">
+            <div class="filter-grid">
+              <div class="field"><span id="buy-source-label">Bought on</span>
+                <button type="button" class="input pick" id="filter-buy-source" popovertarget="buy-source-list" aria-labelledby="buy-source-label filter-buy-source"><span></span><svg class="icon small"><use href="#i-chevron" /></svg></button>
+                <div popover class="pick-list" id="buy-source-list" role="group" aria-labelledby="buy-source-label"></div>
+              </div>
+              <div class="field"><span id="sell-source-label">Sold on</span>
+                <button type="button" class="input pick" id="filter-sell-source" popovertarget="sell-source-list" aria-labelledby="sell-source-label filter-sell-source"><span></span><svg class="icon small"><use href="#i-chevron" /></svg></button>
+                <div popover class="pick-list" id="sell-source-list" role="group" aria-labelledby="sell-source-label"></div>
+              </div>
+              <label class="field">Buy price <input class="input" data-number="buyPrice" placeholder="&gt;10" /></label>
+              <label class="field">Sell income <input class="input" data-number="sellPrice" placeholder="10-50" /></label>
+              <label class="field">Profit <input class="input" data-number="profit" placeholder="&gt;0" /></label>
+              <label class="field">Profit % <input class="input" data-number="profitPct" placeholder="&gt;=5" /></label>
+              <label class="field">Days held <input class="input" data-number="heldDays" placeholder="&lt;30" /></label>
+              <label class="field">Profit/Day, % <input class="input" data-number="pctPerDay" placeholder="&gt;1" /></label>
+            </div>
+            <div class="check-row">
+              <label class="check"><input type="checkbox" data-type="stattrak" /> StatTrak™</label>
+              <label class="check"><input type="checkbox" data-type="knives" /> Knives</label>
+              <label class="check"><input type="checkbox" data-type="gloves" /> Gloves</label>
+            </div>
+            <p class="muted">Type &gt;5, &lt;10, =7 or a range such as 5-20. A number alone is a minimum.</p>
+          </div>
+        </div>
+        <div class="menu">
+          <button type="button" class="btn" data-menu>
+            <svg class="icon"><use href="#i-columns" /></svg>
+            View
+          </button>
+          <div class="menu-panel" id="view-menu"></div>
+        </div>
+      </div>
+
+      <div class="table-scroll" id="table-scroll">
+        <div class="ledger" id="ledger-table" role="table" aria-label="Trades">
+          <div class="table-head" id="table-head" role="row"></div>
+          <div class="table-rows" id="table-rows" role="rowgroup"></div>
+        </div>
+        <div class="table-empty" id="table-empty" hidden><p id="table-empty-text"></p></div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="match-dialog" aria-labelledby="mm-title">
+    <div class="mm-head">
+      <div>
+        <h2 id="mm-title"></h2>
+        <p class="muted" id="mm-item-name"></p>
+      </div>
+      <button type="button" id="mm-close" class="btn square" aria-label="Close"><svg class="icon"><use href="#i-close" /></svg></button>
+    </div>
+    <div class="mm-tools">
+      <input type="search" id="mm-search" class="input" />
+      <label class="check"><input type="checkbox" id="mm-show-all" /> All items</label>
+      <button type="button" id="mm-clear" class="btn">Remove match</button>
+    </div>
+    <div class="mm-list" id="mm-list"></div>
+  </dialog>
+
+  <dialog id="details-dialog" aria-labelledby="details-title">
+    <form id="details-form" autocomplete="off">
+      <div class="mm-head">
+        <img class="photo" id="details-photo" alt="" />
+        <div class="details-heading">
+          <h2 id="details-title">Item details</h2>
+          <p class="muted" id="details-name"></p>
+        </div>
+        <button type="button" id="details-close" class="btn square" aria-label="Close"><svg class="icon"><use href="#i-close" /></svg></button>
+      </div>
+      <div class="details-item">
+        <label class="field">Float <input class="input" id="details-float" inputmode="decimal" placeholder="0.07123456" /></label>
+        <label class="field">Pattern <input class="input" id="details-pattern" inputmode="numeric" placeholder="661" /></label>
+        <label class="field">Phase <input class="input" id="details-phase" list="phase-names" placeholder="None" /></label>
+      </div>
+      <datalist id="phase-names"><option>Phase 1</option><option>Phase 2</option><option>Phase 3</option><option>Phase 4</option><option>Ruby</option><option>Sapphire</option><option>Emerald</option><option>Black Pearl</option></datalist>
+      <div class="details-sides">
+        <section>
+          <div class="details-side">
+            <h3>Purchase</h3>
+            <button type="button" class="link" id="details-match-buy"><svg class="icon"><use href="#i-link" /></svg> Match a purchase</button>
+          </div>
+          <label class="field">Market <input class="input" id="details-buy-source" list="market-names" placeholder="Any name" /></label>
+          <label class="field"><span>Price, <span id="details-buy-currency"></span></span> <input class="input" id="details-buy-price" inputmode="decimal" placeholder="12.50" /></label>
+          <label class="field">Date <input class="input" id="details-buy-date" type="datetime-local" /></label>
+          <div id="details-buy-help"></div>
+        </section>
+        <section>
+          <div class="details-side">
+            <h3>Sale</h3>
+            <button type="button" class="link" id="details-match-sell"><svg class="icon"><use href="#i-link" /></svg> Match a sale</button>
+          </div>
+          <label class="field">Market <input class="input" id="details-sell-source" list="market-names" placeholder="Any name" /></label>
+          <label class="field"><span>Price, <span id="details-sell-currency"></span></span> <input class="input" id="details-sell-price" inputmode="decimal" placeholder="12.50" /></label>
+          <label class="field">Date <input class="input" id="details-sell-date" type="datetime-local" /></label>
+          <div id="details-sell-help"></div>
+        </section>
+      </div>
+      <p class="details-note" id="details-note" role="status"></p>
+      <div class="rules-foot">
+        <button type="button" class="link" id="details-reset">Remove everything I typed</button>
+        <span class="spacer"></span>
+        <button type="submit" class="btn primary" id="details-save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="rules-dialog" aria-labelledby="rules-title">
+    <div class="mm-head">
+      <div>
+        <h2 id="rules-title"></h2>
+        <div class="muted" id="rules-about"></div>
+      </div>
+      <button type="button" id="rules-close" class="btn square" aria-label="Close"><svg class="icon"><use href="#i-close" /></svg></button>
+    </div>
+    <div class="rules-body">
+      <div class="rules-row rules-head" id="rules-head"><span>From</span><span>To, included</span><span id="rules-value-label"></span></div>
+      <div id="rules-periods"></div>
+      <div class="rules-row"><strong id="rules-usual-label"></strong><div id="rules-usual"></div></div>
+      <button type="button" class="btn" id="rules-add">Add period</button>
+    </div>
+    <div class="rules-result" id="rules-result" role="status"></div>
+    <div class="rules-foot">
+      <button type="button" class="link" id="rules-reset">Back to defaults</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn primary" id="rules-save">Save</button>
+    </div>
+  </dialog>
+
+  <div id="toast" role="status"></div>
 </body>
 
 </html>

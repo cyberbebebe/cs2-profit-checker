@@ -1,5 +1,10 @@
 import { BaseFetcher, Transaction, extractDopplerPhase } from "./base.js";
-import { csmoneyGet, RateLimitError } from "./csmoney_queue.js";
+import { csmoneyGet } from "./csmoney_queue.js";
+
+// cs.money lists trades by `offset` (a time in microseconds), not by when they
+// were last updated or settle. Those were seen up to 7.9 days after the offset,
+// so an incremental sync reads this much further back before it stops.
+const OFFSET_LAG_MS = 10 * 24 * 60 * 60 * 1000;
 
 export class CSMoneyFetcher extends BaseFetcher {
   constructor() {
@@ -54,23 +59,21 @@ export class CSMoneyFetcher extends BaseFetcher {
     }
   }
 
-  // cs.money rate-limits bursts (429), so the six history lists are fetched
-  // one after another, in this order:
-  //   1. InstantSell: trade-protected, then completed
-  //   2. trade-protected sales, then buys
-  //   3. completed sales, then buys
-  // Every request also goes through csmoney_queue.js: one at a time across
-  // CSMoney and CSMoney Bot, spaced out, and a 429 pauses all of them.
+  // cs.money rate-limits bursts (429), so the lists are fetched one after
+  // another, and every request goes through csmoney_queue.js: one at a time
+  // across CSMoney and CSMoney Bot, spaced out, and a 429 pauses all of them.
+  // Without a type, a list holds every type at once, which saves requests:
+  //   1. trade-protected: sales, InstantSell and buys
+  //   2. completed sales and InstantSell
+  //   3. completed buys (this list would also hold deposits and cashouts)
   async fetchAllHistory() {
-    const protectedInstantSales = await this.fetchHistory("trade_protected", "instant_sell");
-    const instantSold = await this.fetchHistory("sold", "instant_sell");
-    const protectedSales = await this.fetchHistory("trade_protected", "sell");
-    const protectedBuys = await this.fetchHistory("trade_protected", "buy");
-    const sold = await this.fetchHistory("sold", "sell");
+    const isProtected = await this.fetchHistory("trade_protected");
+    const sold = await this.fetchHistory("sold");
     const bought = await this.fetchHistory("accepted", "buy");
+    const all = [...sold, ...bought, ...isProtected];
     return {
-      sales: [...sold, ...protectedSales, ...protectedInstantSales, ...instantSold],
-      buys: [...bought, ...protectedBuys],
+      sales: all.filter((t) => t.type === "SELL"),
+      buys: all.filter((t) => t.type === "BUY"),
     };
   }
 
@@ -93,53 +96,40 @@ export class CSMoneyFetcher extends BaseFetcher {
     return (await this.getHistory()).buys;
   }
 
+  // Any failed page throws, so the sync marks CSMoney failed and keeps the saved
+  // trades instead of replacing them with a cut-off list.
   async fetchHistory(status, type) {
-    let allTxs = [];
+    const allTxs = [];
+    const typeParam = type ? `&type=${type}` : "";
     let offsetParam = "";
 
-    let typeParam = type ? `&type=${type}` : "";
-
     while (true) {
+      // 100 is the most the site gives: a higher limit returns an empty page.
       const url = `https://cs.money/2.0/market/history?limit=100&noCache=true${offsetParam}&status=${status}${typeParam}`;
-
-      try {
-        const data = await csmoneyGet(url, this.name);
-
-        if (!Array.isArray(data)) {
-          if (data.error) throw new Error(data.error);
-          break;
-        }
-
-        if (data.length === 0) break;
-
-        const before = allTxs.length;
-        for (const raw of data) {
-          const parsedTxs = this.convertCSMoneyTx(raw);
-          allTxs.push(...parsedTxs);
-        }
-
-        // Pagination
-        if (this.reachedCutoff(allTxs.slice(before))) break;
-        if (data.length < 100) break;
-
-        const lastItem = data[data.length - 1];
-        if (lastItem && lastItem.offset) {
-          offsetParam = `&offset=${lastItem.offset - 1}`;
-        } else {
-          break;
-        }
-
-        await this.sleep(1500);
-      } catch (e) {
-        console.error(`[CSMoney] Error fetching ${status}/${type}:`, e);
-        // Still rate-limited after every retry: this list is incomplete, so
-        // fail the sync (the cached rows are kept and the next sync retries).
-        if (e instanceof RateLimitError) throw e;
-        break;
+      const data = await csmoneyGet(url, this.name);
+      if (!Array.isArray(data)) {
+        throw new Error(data?.error || "Unexpected response from cs.money market history");
       }
+
+      for (const raw of data) {
+        try {
+          allTxs.push(...this.convertCSMoneyTx(raw));
+        } catch (e) {
+          console.error(`[CSMoney] Skipped a trade that could not be read (${raw?.id}):`, e);
+        }
+      }
+
+      const lastOffset = data[data.length - 1]?.offset;
+      if (data.length < 100 || !lastOffset || this.isPastCutoff(lastOffset)) break;
+      offsetParam = `&offset=${lastOffset - 1}`;
     }
 
     return allTxs;
+  }
+
+  // True when no trade after this offset can still be inside the sync window.
+  isPastCutoff(offset) {
+    return !!this.sinceCutoff && offset / 1000 + OFFSET_LAG_MS < this.sinceCutoff.getTime();
   }
 
   convertCSMoneyTx(raw) {

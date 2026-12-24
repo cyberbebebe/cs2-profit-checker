@@ -17,15 +17,31 @@ import { AimMarketFetcher } from "./fetchers/aim.js";
 import { Transaction } from "./fetchers/base.js";
 import { downloadJSON, serializeTransaction } from "./utils.js";
 
-import { initToggles } from "./modules/ui_toggles.js";
-import { initSessionCheck } from "./modules/ui_sessions.js";
+import { getAvailableCurrencies } from "./currency.js";
+import { timeAgo } from "./format.js";
+import {
+  applyPriceRules, exportPriceRules, importPriceRules, loadPriceRules, needsGross,
+} from "./price_rules.js";
+import settings, { loadSettings, saveSettings } from "./settings.js";
+import { invalidateLedger } from "./modules/ledger.js";
 import { initFetch } from "./modules/ui_fetch.js";
+import { initFilters } from "./modules/ui_filters.js";
+import { initMatchDialog } from "./modules/ui_match.js";
+import { initPeriod, showDataPeriod } from "./modules/ui_period.js";
 import { initReports } from "./modules/ui_reports.js";
-import { initTable, updateColumnVisibility } from "./modules/ui_table.js";
+import { initDetails } from "./modules/ui_details.js";
+import { initRules } from "./modules/ui_rules.js";
+import { $, initMenus, toast } from "./modules/ui_shell.js";
+import { initSidebar, updateMarketCounts } from "./modules/ui_sidebar.js";
+import { initStats } from "./modules/ui_stats.js";
+import { initTable, reloadTable } from "./modules/ui_table.js";
+import { initWallet } from "./modules/ui_wallet.js";
 
 const state = {
   allSales: [],
   allBuys: [],
+  inventory: [],
+  savedAt: null,
   dataFetched: false,
   fetchers: [
     new DMarketFetcher(),
@@ -47,240 +63,171 @@ const state = {
   ],
 };
 
-// Get current month as YYYY-MM string
-function getCurrentMonth() {
-  const now = new Date();
-  return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
+// Edits made in the table: { buy, sell, match }. Older data has no `match`.
+function setOverrides(saved) {
+  window.txOverrides = { buy: {}, sell: {}, match: {}, ...saved };
 }
 
-// The table filters by the selected month range. If the restored dataset has
-// nothing in the active period (e.g. the default current month vs. historical
-// data), widen the view to span all loaded transactions so it's actually shown.
-// Returns true if the period was adjusted.
-function ensureDataVisible(state, startInput, endInput) {
-  const dates = [];
-  for (const t of [...state.allSales, ...state.allBuys]) {
-    const d = t.created_at;
-    if (d && !isNaN(d)) dates.push(d);
-  }
-  if (dates.length === 0) return false;
-
-  const [sy, sm] = (startInput.value || "").split("-").map(Number);
-  const [ey, em] = (endInput.value || "").split("-").map(Number);
-  const periodStart = sy ? new Date(sy, sm - 1, 1) : null;
-  const periodEnd = ey ? new Date(ey, em, 0, 23, 59, 59) : null;
-
-  const alreadyVisible =
-    periodStart && periodEnd
-      ? dates.some((d) => d >= periodStart && d <= periodEnd)
-      : false;
-  if (alreadyVisible) return false;
-
-  let min = dates[0];
-  let max = dates[0];
-  for (const d of dates) {
-    if (d < min) min = d;
-    if (d > max) max = d;
-  }
-  const ym = (d) =>
-    d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
-  startInput.value = ym(min);
-  endInput.value = ym(max);
-  return true;
+// Take over a saved dataset (chrome.storage or a session file). Transactions
+// are rebuilt, which turns their dates back into Dates and phases into English.
+// The user's edits and price rules have to be set before: prices follow them.
+function setDataset({ sales, buys, inventory, savedAt }) {
+  // Old CSMoney Bot history can hold skins without a name; they carry no data.
+  const rebuild = (list) =>
+    (Array.isArray(list) ? list : [])
+      .map((o) => new Transaction(o))
+      .filter((t) => String(t.item_name || "").trim());
+  state.allSales = rebuild(sales);
+  state.allBuys = rebuild(buys);
+  state.inventory = Array.isArray(inventory) ? inventory : [];
+  state.savedAt = savedAt || null;
+  state.dataFetched = state.allSales.length > 0 || state.allBuys.length > 0;
+  applyPriceRules(state);
+  invalidateLedger(state);
 }
 
-// Reflect a loaded dataset (from the cache or an imported session file) in the
-// UI: widen the period if needed, enable the report panel, and render the table.
-function reflectDataset(state, startInput, endInput, label = "Loaded saved data") {
-  const widened = ensureDataVisible(state, startInput, endInput);
-
-  document.getElementById("panel-reports")?.classList.remove("disabled");
-  const fetchBtn = document.getElementById("btn-fetch-all");
-  if (fetchBtn) fetchBtn.innerHTML = "<span>🔄 Sync New Data</span>";
-  const pt = document.getElementById("progress-text");
-  if (pt) {
-    const when = state.savedAt
-      ? ` (${new Date(state.savedAt).toLocaleString()})`
-      : "";
-    pt.textContent =
-      `${label}${when} — Sales: ${state.allSales.length}, Buys: ${state.allBuys.length}` +
-      (widened ? " · view expanded to show all" : "");
-  }
-  fetchBtn?.dispatchEvent(new Event("fetchComplete"));
+// CSMoney Bot trades from an older version, see needsGross.
+function announceMissingPrices() {
+  const n = [...state.allSales, ...state.allBuys].filter(needsGross).length;
+  if (n === 0) return;
+  toast(
+    `${n} old CSMoney Bot ${n === 1 ? "trade needs" : "trades need"} the original price. ` +
+      "Turn CSMoney Bot on and press Sync once.",
+  );
 }
 
-document.addEventListener("DOMContentLoaded", async () => {
-  const startInput = document.getElementById("report-start-month");
-  const endInput = document.getElementById("report-end-month");
+const serializeDataset = () => ({
+  sales: state.allSales.map(serializeTransaction),
+  buys: state.allBuys.map(serializeTransaction),
+  inventory: state.inventory,
+  savedAt: state.savedAt || Date.now(),
+});
 
-  // Load saved dates from chrome.storage.local, default to current month
-  const currentMonth = getCurrentMonth();
-  let startVal = currentMonth;
-  let endVal = currentMonth;
+function showSavedAt() {
+  if ($("btn-fetch-all").disabled) return; // a sync is showing its progress there
+  $("sync-status").textContent = state.savedAt ? `Saved ${timeAgo(state.savedAt)}` : "";
+  $("sync-status").title = state.savedAt ? new Date(state.savedAt).toLocaleString() : "";
+}
 
-  window.txOverrides = { buy: {}, sell: {}, match: {} };
+// After a sync or after loading data.
+function showDataset() {
+  showDataPeriod(state);
+  updateMarketCounts(state);
+  showSavedAt();
+  reloadTable();
+}
 
+function saveSession() {
+  if (!state.dataFetched) {
+    toast("There is no data to save yet. Sync your markets first.");
+    return;
+  }
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+  downloadJSON(
+    {
+      app: "CS2ProfitChecker",
+      version: 1,
+      ...serializeDataset(),
+      txOverrides: window.txOverrides,
+      priceRules: exportPriceRules(),
+    },
+    `cs2profit_session_${stamp}.json`,
+  );
+}
+
+async function loadSession(file) {
   try {
-    const stored = await chrome.storage.local.get([
-      "dateStart",
-      "dateEnd",
-      "txOverrides",
-      "fetchedData",
-      "showDaysHeld",
-      "showRoiDay",
-      "showUnsold",
-    ]);
-    if (stored.dateStart) startVal = stored.dateStart;
-    if (stored.dateEnd) endVal = stored.dateEnd;
-    if (stored.txOverrides) window.txOverrides = stored.txOverrides;
-
-    // Restore column checkboxes
-    const showDaysHeld = stored.showDaysHeld !== false; // default true
-    const showRoiDay = stored.showRoiDay !== false; // default true
-    const showUnsold = stored.showUnsold === true; // default false
-    const daysHeldChkBx = document.getElementById("show-days-held-checkbox");
-    const roiDayChkBx = document.getElementById("show-roi-day-checkbox");
-    const unsoldChkBx = document.getElementById("include-buys-checkbox");
-    if (daysHeldChkBx) daysHeldChkBx.checked = showDaysHeld;
-    if (roiDayChkBx) roiDayChkBx.checked = showRoiDay;
-    if (unsoldChkBx) unsoldChkBx.checked = showUnsold;
-    updateColumnVisibility();
-
-    // Restore the last fetched dataset (Transactions are rebuilt so their
-    // date fields become real Date objects again).
-    if (stored.fetchedData) {
-      state.allSales = (stored.fetchedData.sales || []).map((o) => new Transaction(o));
-      state.allBuys = (stored.fetchedData.buys || []).map((o) => new Transaction(o));
-      state.inventory = stored.fetchedData.inventory || [];
-      state.savedAt = stored.fetchedData.savedAt || null;
-      state.dataFetched = state.allSales.length > 0 || state.allBuys.length > 0;
+    const data = JSON.parse(await file.text());
+    if (!data?.sales?.length && !data?.buys?.length) {
+      toast("This file has no sales or purchases. Is it a session file?");
+      return;
     }
+    if (data.txOverrides) setOverrides(data.txOverrides);
+    importPriceRules(data.priceRules);
+    setDataset({ ...data, savedAt: data.savedAt || Date.now() });
+    showDataset();
+    toast(`Loaded ${state.allSales.length} sales and ${state.allBuys.length} purchases.`);
+    announceMissingPrices();
+    // Keep it for the next time the dashboard opens.
+    await chrome.storage.local.set({
+      fetchedData: serializeDataset(),
+      txOverrides: window.txOverrides,
+    });
+  } catch (e) {
+    console.error("[Session] Load failed:", e);
+    toast(`Could not load this session file: ${e.message}`);
+  }
+}
+
+async function initCurrency() {
+  const select = $("display-currency");
+  select.append(new Option(settings.currency, settings.currency)); // until the list is read
+  select.addEventListener("change", () => {
+    saveSettings({ currency: select.value });
+    reloadTable({ keepScroll: true });
+  });
+  const names = await getAvailableCurrencies();
+  const first = ["USD", "EUR", "CNY"];
+  const codes = [...first, ...Object.keys(names).filter((c) => !first.includes(c)).sort()];
+  select.replaceChildren(...codes.map((c) => {
+    const option = new Option(c, c);
+    option.title = names[c] || c;
+    return option;
+  }));
+  select.value = settings.currency;
+}
+
+async function init() {
+  setOverrides();
+  await loadSettings();
+  await loadPriceRules();
+  let stored = {};
+  try {
+    stored = await chrome.storage.local.get([
+      "dateStart", "dateEnd", "txOverrides", "fetchedData", "showUnsold",
+    ]);
   } catch (e) {
     console.warn("chrome.storage not available, using defaults:", e);
   }
+  if (stored.txOverrides) setOverrides(stored.txOverrides);
+  if (stored.fetchedData) setDataset(stored.fetchedData);
 
-  // Ensure all override buckets exist (older stored data may predate `match`)
-  window.txOverrides.buy = window.txOverrides.buy || {};
-  window.txOverrides.sell = window.txOverrides.sell || {};
-  window.txOverrides.match = window.txOverrides.match || {};
-
-  startInput.value = startVal;
-  endInput.value = endVal;
-
-  // Save dates on change
-  startInput.addEventListener("change", () => {
-    try { chrome.storage.local.set({ dateStart: startInput.value }); } catch (e) {}
-  });
-  endInput.addEventListener("change", () => {
-    try { chrome.storage.local.set({ dateEnd: endInput.value }); } catch (e) {}
+  // The Profit report's "Include unsold items".
+  const includeUnsold = $("include-buys-checkbox");
+  includeUnsold.checked = stored.showUnsold === true;
+  includeUnsold.addEventListener("change", () => {
+    chrome.storage.local.set({ showUnsold: includeUnsold.checked });
   });
 
-  // Export Dropdown Toggle
-  const exportDropdown = document.getElementById("export-dropdown");
-  const exportTrigger = document.getElementById("btn-export-trigger");
-  if (exportTrigger && exportDropdown) {
-    exportTrigger.addEventListener("click", (e) => {
-      e.stopPropagation();
-      exportDropdown.classList.toggle("open");
-    });
-    document.addEventListener("click", (e) => {
-      if (!exportDropdown.contains(e.target)) {
-        exportDropdown.classList.remove("open");
-      }
-    });
-  }
-
-  // Init Modules (after dates are set)
-  initToggles(state.fetchers);
-  initSessionCheck(state);
-  initFetch(state);
+  initMenus();
+  initPeriod(state, stored, () => reloadTable());
+  initSidebar(state);
+  initFetch(state, showDataset);
+  initWallet(state);
   initReports(state);
+  initFilters();
+  initMatchDialog();
+  initDetails();
+  initRules(state, () => {
+    invalidateLedger(state);
+    reloadTable({ keepScroll: true });
+  });
+  initStats();
   initTable(state);
+  initCurrency();
 
-  // SAVE SESSION (JSON) — portable backup that sidesteps chrome.storage's
-  // date-serialization quirks. Dates are written as ISO strings.
-  const btnSaveSession = document.getElementById("btn-save-session");
-  if (btnSaveSession) {
-    btnSaveSession.addEventListener("click", () => {
-      if (!state.dataFetched) {
-        alert("No data to save yet — Sync Market Data first.");
-        return;
-      }
-      const session = {
-        app: "CS2ProfitChecker",
-        version: 1,
-        savedAt: state.savedAt || Date.now(),
-        sales: state.allSales.map(serializeTransaction),
-        buys: state.allBuys.map(serializeTransaction),
-        inventory: state.inventory || [],
-        txOverrides: window.txOverrides || {},
-      };
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-      downloadJSON(session, `cs2profit_session_${stamp}.json`);
-      exportDropdown?.classList.remove("open");
-    });
-  }
+  $("btn-save-session").addEventListener("click", saveSession);
+  const fileInput = $("input-load-session");
+  $("btn-load-session").addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", async () => {
+    if (fileInput.files[0]) await loadSession(fileInput.files[0]);
+    fileInput.value = ""; // lets the same file be picked again
+  });
 
-  // LOAD SESSION (JSON) — reconstruct Transactions (which reparses the ISO
-  // dates into real Date objects) and render.
-  const btnLoadSession = document.getElementById("btn-load-session");
-  const inputLoadSession = document.getElementById("input-load-session");
-  if (btnLoadSession && inputLoadSession) {
-    btnLoadSession.addEventListener("click", () => inputLoadSession.click());
-    inputLoadSession.addEventListener("change", async (e) => {
-      const file = e.target.files && e.target.files[0];
-      if (!file) return;
-      try {
-        const data = JSON.parse(await file.text());
-        const sales = Array.isArray(data.sales) ? data.sales : [];
-        const buys = Array.isArray(data.buys) ? data.buys : [];
-        if (!sales.length && !buys.length) {
-          alert("This file has no sales or buys — is it a session export?");
-          return;
-        }
+  if (state.dataFetched) showDataset();
+  else reloadTable();
+  announceMissingPrices();
+  setInterval(showSavedAt, 60000);
+}
 
-        state.allSales = sales.map((o) => new Transaction(o));
-        state.allBuys = buys.map((o) => new Transaction(o));
-        state.inventory = Array.isArray(data.inventory) ? data.inventory : [];
-        state.savedAt = data.savedAt || Date.now();
-        state.dataFetched =
-          state.allSales.length > 0 || state.allBuys.length > 0;
-
-        if (data.txOverrides) {
-          window.txOverrides = data.txOverrides;
-          window.txOverrides.buy = window.txOverrides.buy || {};
-          window.txOverrides.sell = window.txOverrides.sell || {};
-          window.txOverrides.match = window.txOverrides.match || {};
-        }
-
-        // Cache the imported session so it survives reopening the dashboard.
-        try {
-          await chrome.storage.local.set({
-            fetchedData: {
-              sales: state.allSales.map(serializeTransaction),
-              buys: state.allBuys.map(serializeTransaction),
-              inventory: state.inventory,
-              savedAt: state.savedAt,
-            },
-            txOverrides: window.txOverrides,
-          });
-        } catch (err) {
-          console.warn("[Session] Failed to cache imported data:", err);
-        }
-
-        exportDropdown?.classList.remove("open");
-        reflectDataset(state, startInput, endInput, "Loaded session file");
-      } catch (err) {
-        console.error("[Session] Load failed:", err);
-        alert("Could not read this session file: " + err.message);
-      } finally {
-        e.target.value = ""; // let the same file be re-selected later
-      }
-    });
-  }
-
-  // If we restored a cached dataset, reflect it in the UI and render the table.
-  if (state.dataFetched) {
-    reflectDataset(state, startInput, endInput);
-  }
-});
+init();

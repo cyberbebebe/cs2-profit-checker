@@ -238,50 +238,61 @@ export class YoupinFetcher extends BaseFetcher {
             rawTime = order.revocableOfferDeadline;
           }
           const txDate = new Date(rawTime);
+          // The day of the deal decides which sale fee applies.
+          const dealAt = order.createOrderTime ? new Date(order.createOrderTime) : null;
 
-          const products = order.productDetailList || [];
+          let products = order.productDetailList || [];
+          if (products.length === 0 && order.productDetail) products = [order.productDetail];
           if (products.length === 0) continue;
 
-          // `commodityNum` is the true number of units in the order. For batch
-          // sales/buys of identical fungible items (e.g. 78 cases) the API only
-          // returns a few sample products in productDetailList, so we expand the
-          // order into `commodityNum` individual unit transactions.
+          // `commodityNum` is the true number of units in the order, but for
+          // batch orders the API returns only a few of them in
+          // productDetailList. Every unit still becomes its own transaction.
           const qty = parseInt(order.commodityNum) || products.length || 1;
 
           if (qty > products.length) {
-            const first = products[0];
-            const name = first.commodityHashName || first.CommodityHashName;
-
+            const names = new Set(products.map((p) => p.commodityHashName));
+            const identical = names.size === 1; // e.g. 78 cases
+            const listedCNY = products.reduce((sum, p) => sum + (p.price || 0), 0) / 100.0;
             const totalCNY =
               (order.totalAmount ||
                 order.commodityAmount ||
                 order.payAmount ||
                 0) / 100.0;
-            // Per-unit price from the order total, with the item price as fallback
-            let unitCNY =
-              totalCNY > 0 ? totalCNY / qty : (first.price || 0) / 100.0;
-            if (mode === "Sell") unitCNY = unitCNY * 0.99;
-            unitCNY = parseFloat(unitCNY.toFixed(2));
 
-            const floatVal = parseFloat(first.abrade || 0);
-            const phase = first.dopplerTitle || "";
-            const pattern = first.paintSeed || -1;
+            // Identical units share the order total. In a mixed order the
+            // listed items have their own prices and the rest share what is left.
+            let sharedCNY = totalCNY > 0 ? totalCNY / qty : (products[0].price || 0) / 100.0;
+            if (!identical) {
+              sharedCNY = Math.max(0, totalCNY - listedCNY) / (qty - products.length);
+            }
 
             for (let i = 0; i < qty; i++) {
+              const item = products[i]; // undefined for units the API left out
+              const priceCNY = item && !identical ? (item.price || 0) / 100.0 : sharedCNY;
+              const gross = parseFloat(priceCNY.toFixed(2));
               allTxs.push(
                 new Transaction({
                   source: "Youpin",
                   type: mode === "Buy" ? "BUY" : "SELL",
                   tx_id: `${order.orderNo}#${i + 1}`,
-                  asset_id: "",
-                  item_name: name,
-                  price: unitCNY,
+                  asset_id: String(item?.assertId || item?.assetId || ""),
+                  // What a left-out unit of a mixed order was isn't known. A
+                  // copy of another item would be matched to a wrong deal.
+                  item_name:
+                    item?.commodityHashName ||
+                    (identical
+                      ? products[0].commodityHashName
+                      : `Unlisted item of Youpin order ${order.orderNo}`),
+                  price: gross,
+                  gross, // the sale fee is taken off in price_rules.js
                   currency: "CNY",
                   created_at: txDate,
+                  deal_at: dealAt,
                   verified_at: txDate,
-                  float_val: floatVal,
-                  pattern: pattern,
-                  phase: phase,
+                  float_val: parseFloat(item?.abrade || 0),
+                  pattern: item?.paintSeed || -1,
+                  phase: item?.dopplerTitle || (identical ? products[0].dopplerTitle : "") || "",
                 }),
               );
             }
@@ -298,7 +309,7 @@ export class YoupinFetcher extends BaseFetcher {
               if (totalOrder > 0) priceCNY = totalOrder;
             }
 
-            if (mode === "Sell") priceCNY = priceCNY * 0.99;
+            priceCNY = parseFloat(priceCNY.toFixed(2));
 
             const assetId = item.assertId || item.assetId;
             const floatVal = parseFloat(item.abrade || 0);
@@ -313,9 +324,11 @@ export class YoupinFetcher extends BaseFetcher {
                 tx_id: item.orderDetailNo,
                 asset_id: String(assetId),
                 item_name: name,
-                price: parseFloat(priceCNY.toFixed(2)),
+                price: priceCNY,
+                gross: priceCNY, // the sale fee is taken off in price_rules.js
                 currency: "CNY",
                 created_at: txDate,
+                deal_at: dealAt,
                 verified_at: txDate,
                 float_val: floatVal,
                 pattern: pattern,

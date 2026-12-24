@@ -8,14 +8,16 @@ This extension operates entirely locally on your PC. It doesn't collect any data
 
 - 🔄 **Cross-Marketplace Matching:** Checks your login status with 1 click and fetches your **full** transaction history across all enabled marketplaces. Automatically matches purchases and sales between them.
 - 💰 **Balance & Fee Calculations:** Automatically accounts for the specific selling fees of each marketplace to calculate your **true** net profit. It also calculates your total wallet balance across all connected marketplaces, including usable, pending, and frozen funds (e.g., in active bargains).
+- ⚙️ **Your Own Fees & Bonuses:** The gear next to Youpin, SkinPlace and CSMoney Bot sets a sale fee or bonus for any period. For a single deal, type `x0.8` as its price to multiply the market's price.
+- ✏️ **Item Details:** Click any value of an item, or the pen next to its name, to change its float, pattern, phase, markets, prices and dates. Use it for what a marketplace doesn't report, or press "Add sale" / "Add purchase" on an empty side. A sync keeps what you typed.
 - 📈 **Profit Reports:** Generates a clean, formatted `.xlsx` file detailing your trades. Includes "Profit" and "Profit %" columns, and features auto-filters for easy sorting by Profit, Date, or Price. The Dashboard table serves as a convenient preview of this file.
-- 📊 **Dashboard:** A convenient built-in Profit Report table where you can set or modify prices for any transaction. Includes a Statistics bar showcasing your best/worst deals and average profits (per deal, day, week, month). The table is fully sortable and paginated (defaults to 500 rows per page).
+- 📊 **Dashboard:** A convenient built-in Profit Report table where you can set or modify prices for any transaction. Includes a Statistics bar showcasing your best/worst deals and average profits (per deal, day, week, month). The table is fully sortable, shows item photos, and stays fast with tens of thousands of trades.
 - 🏛️ **Accounting:** Generates a specialized `.xlsx` file structured for real legal accounting. It supports over 20+ fiat currencies (USD, EUR, PLN, etc.) and includes a current-moment 'Stocktaking' sheet (requires manual review and adjustments).
 
 ## 📊 Marketplaces Coverage
 
 - ✅ Fully supported: **CSFloat, Buff163, Youpin, CSMoney, DMarket, BuffMarket, C5Game, Skins**
-- ⚠️ Partially supported (Sales or Buy only / Untested): **SkinSwap, Skinport, AvanMarket, AimMarket**
+- ⚠️ Partially supported (Sales or Buy only / Untested): **SkinSwap, Skinport, SkinPlace, AvanMarket, AimMarket**
 - ❌ Not supported: **Steam community market history & trade history fetching**
 
 ## 👁️‍🗨️ Dashboard Preview
@@ -54,6 +56,8 @@ This extension operates entirely locally on your PC. It doesn't collect any data
 
 3. **Commodity & Trade Matching (Profit Report & Dashboard):**
    - Tries to match items without float by name as fallback after other items name+float matching. *Could match some items wrong. Please verify it manually.* 
+
+Item photos come from Steam; the list of photo ids in `data/` is built from [ByMykel/CSGO-API](https://github.com/ByMykel/CSGO-API) (MIT). Marketplace logos belong to the marketplaces.
 
 If you have any questions, suggestions, or found a bug, please write to [Issues](https://github.com/cyberbebebe/cs2-profit-checker/issues) or message me on [Steam](https://steamcommunity.com/profiles/76561198874907166).
 
